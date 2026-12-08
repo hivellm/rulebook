@@ -244,7 +244,7 @@ ${renderMandatoryTail(2)}`;
 export function renderMandatoryTail(sectionNumber: number): string {
     return [
         `## ${sectionNumber}. Tail (docs + tests — check or waive with tailWaiver)`,
-        `- [ ] ${sectionNumber}.1 Update or create documentation covering the implementation`,
+        `- [ ] ${sectionNumber}.1 Update or create documentation covering the implementation (user-visible change: a \`rulebook changelog add\` fragment, never CHANGELOG.md edits)`,
         `- [ ] ${sectionNumber}.2 Write tests covering the new behavior`,
         `- [ ] ${sectionNumber}.3 Run tests and confirm they pass`,
         '',

@@ -204,6 +204,28 @@ rulebook task list               # Your tasks; --all or --author <handle> for th
 Not related to Claude Code *Agent Teams*: this is about people. See the
 [team mode guide](docs/guides/team-mode.md).
 
+#### Changelog fragments: no more CHANGELOG.md conflicts (v7.7)
+
+When every branch adds its entry under `## [Unreleased]`, parallel branches
+conflict in `CHANGELOG.md` on almost every merge. Instead, each change adds
+its own small file to `.rulebook/changes/`, and the release collects them:
+
+```bash
+rulebook changelog add --type fixed --message "**Login timeout.** Sessions no longer expire after 5 minutes."
+rulebook changelog preview       # The section the release would write
+rulebook changelog release 1.4.0 # Fragments → "## [1.4.0] - <today>" in CHANGELOG.md, then deleted
+```
+
+- A fragment is `.rulebook/changes/<name>.md`: front matter `type:` (added,
+  changed, deprecated, removed, fixed, security) and optional `breaking: true`,
+  then the markdown entry. The name defaults to the git branch.
+- The generated rules, the task tail and the workflows tell agents to write a
+  fragment and never edit `CHANGELOG.md` directly.
+- `release` validates every fragment before writing, folds an existing
+  `## [Unreleased]` section into the new one, and does not bump `package.json`.
+
+See the [changelog fragments guide](docs/guides/changelog-fragments.md).
+
 ### Knowledge, decisions & learnings
 
 Lightweight, file-based project memory — plain markdown, searchable, committed with your repo.
@@ -460,6 +482,11 @@ rulebook team disable [--dry-run] [--yes]   # Move tasks back to the flat layout
 rulebook team whoami [--set <handle>]   # Show or set your handle (local git config)
 rulebook team status             # Mode, your handle, tasks per developer
 
+# Changelog fragments (v7.7)
+rulebook changelog add --type <t> --message ".."   # One fragment in .rulebook/changes/ (--name, --breaking)
+rulebook changelog preview [--version <v>]         # Print the section a release would write
+rulebook changelog release <version> [--dry-run]   # Collect fragments into CHANGELOG.md, delete them
+
 # Knowledge / decisions / learnings
 rulebook knowledge list
 rulebook decision list
@@ -490,7 +517,7 @@ All config lives in `.rulebook/rulebook.json`:
 
 ```json
 {
-  "version": "7.6.0",
+  "version": "7.7.0",
   "mode": "full",
   "orchestration": "judgment",
   "tasks": { "backend": "files", "team": { "enabled": false } },
@@ -525,6 +552,7 @@ refresh of the block alone leaves no backup.
 | `.claude/rules/` | Path-scoped rules (language-specific + always-on) |
 | `.claude/settings.json` | The quality-enforcement hook + permissions for Claude Code |
 | `.rulebook/tasks/` | Active task directories |
+| `.rulebook/changes/` | Changelog fragments, collected by `rulebook changelog release` |
 | `.rulebook/STATE.md` | Machine-written live status |
 
 ---
@@ -537,6 +565,7 @@ Full documentation in [`/docs`](docs/):
 - [Getting Started](docs/guides/GETTING_STARTED.md)
 - [Best Practices](docs/guides/BEST_PRACTICES.md)
 - [Team Mode](docs/guides/team-mode.md) — per-developer tasks when several people share a repo (7.6+)
+- [Changelog Fragments](docs/guides/changelog-fragments.md) — one file per change instead of shared CHANGELOG.md edits (7.7+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.
 

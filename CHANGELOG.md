@@ -5,7 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 7.6.0
+## [7.7.0] - 2026-12-08
+
+### Added
+
+- **Changelog fragments** (closes #33). Each change adds its own file,
+  `.rulebook/changes/<name>.md` (front matter `type:` added | changed |
+  deprecated | removed | fixed | security, optional `breaking: true`), instead
+  of editing the lines under `## [Unreleased]` that every branch shares, so
+  parallel branches no longer conflict in `CHANGELOG.md`.
+  `rulebook changelog add --type <t> [--name <n>] [--breaking] --message ".."`
+  writes one (the name defaults to the git branch, with `-2`, `-3` when taken);
+  `rulebook changelog preview [--version <v>]` prints the section a release
+  would write; `rulebook changelog release <version> [--date] [--dry-run]`
+  validates every fragment first, folds them and any top `## [Unreleased]`
+  section into `## [<version>] - <date>` (Keep a Changelog group order,
+  breaking entries first and marked), then deletes the fragments. It does not
+  bump `package.json`. Guide: `docs/guides/changelog-fragments.md`.
+- The managed `.gitignore` block keeps `/.rulebook/changes/` committed
+  (`rulebook update` adds the line).
+
+### Changed
+
+- **Agents write changelog fragments, never `CHANGELOG.md`.** The generated
+  CLAUDE.md, AGENTS.md, the Codex block in AGENTS.override.md, the
+  `orchestration.md` and `rulebook.md` specs, the rulebook skill, the task tail
+  (docs item) and the `rulebook-driver`, `feature-pipeline` and `release-gate`
+  workflows say so; `rulebook update` refreshes them. An Orchestration section
+  shipped by 7.5–7.6 still counts as rulebook's text and is replaced. Always-on
+  context: Claude Code +11 tokens (1,192 → 1,203), AGENTS.md +23 (805 → 828),
+  Codex override +13 (385 → 398).
+- `rulebook version` suggests `rulebook changelog release <version>` as the next
+  step. Root options are read only before a subcommand, so
+  `rulebook changelog preview --version <v>` reaches the subcommand
+  (`rulebook --version` is unchanged; `rulebook <command> --version` no longer
+  prints rulebook's version).
+
+## [7.6.0] - 2026-12-08
 
 Team mode: an opt-in layout for projects where several developers share one
 task store (`docs/analysis/teams-mode/`, guide `docs/guides/team-mode.md`).
@@ -95,7 +131,7 @@ Off by default — nothing changes until a project runs `rulebook team enable`.
   is still a valid name).
 - `rulebook config --feature <name> --disable` never disabled the feature.
 
-## [Unreleased] — 7.5.0
+## [7.5.0] - 2026-10-14
 
 Performance release. Measured on 2026-10-14 with several Claude Code and Codex
 sessions open at once (`docs/analysis/multi-session-performance/`): v7.4 made
@@ -3894,4 +3930,3 @@ mv PLANS.md .rulebook/PLANS.md
 - AGENTS.md generation
 - Template system
 - CLI interface
-

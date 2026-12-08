@@ -37,8 +37,8 @@ the work itself.
 - Do not edit code, write tests, or dig through files in the main session.
   Delegate each task to a subagent. A small fix goes out as a brief and comes
   back as a report, with no task ceremony.
-- The main session's own edits are the close-out: `CHANGELOG.md` and commits
-  (section 7). It does not review each task's diff; the full diff is reviewed
+- The main session's own edits are the close-out: changelog fragments and
+  commits (section 7). It does not review each task's diff; the full diff is reviewed
   once per PR.
 - Keep the main context for coordination: plans, agent reports, decisions.
 - Plan before executing: split the request into tasks, note which depend on
@@ -228,7 +228,12 @@ archive.
 
 Close-out follows the release, not each task:
 
-- **CHANGELOG** — per PR or release, for user-visible changes. Not per task.
+- **Changelog** — per PR, for user-visible changes: one fragment file in
+  `.rulebook/changes/` (`rulebook changelog add --type <added|changed|
+  deprecated|removed|fixed|security> --message "..."`). Never edit
+  `CHANGELOG.md` directly: parallel branches conflict there. At release,
+  `rulebook changelog release <version>` collects the fragments into a new
+  section and deletes them. Not per task.
 - **Diff review** — once per PR, over the full diff (the `review-fanout`
   workflow when installed). Not per task; per task, the report is the record.
 - **Task archive** — only for tracked multi-session tasks (section 5). Small

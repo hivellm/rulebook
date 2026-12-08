@@ -44,7 +44,7 @@ const GATES = [
     key: 'docs',
     model: 'haiku',
     prompt:
-      'Verify release docs are current: CHANGELOG.md has entries for the unreleased changes and README reflects any public API changes. pass=true only if docs are up to date. Report gaps.',
+      'Verify release docs are current: every user-visible unreleased change has a changelog fragment in .rulebook/changes/ (preview them with `rulebook changelog preview`), or the release section was already collected into CHANGELOG.md by `rulebook changelog release <version>`; README reflects any public API changes. pass=true only if docs are up to date. Report gaps.',
   },
 ]
 

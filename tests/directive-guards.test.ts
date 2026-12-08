@@ -184,7 +184,9 @@ describe('directive guards', () => {
             expect(s).toMatch(/Fable 5\.1 architecture, hard bugs, review/);
             expect(s).toMatch(/Opus 5\.5 edits, tests, docs/);
             expect(s).toMatch(/Haiku 4\.5 research/);
-            expect(s).toMatch(/CHANGELOG per PR\/release, not per task/);
+            expect(s).toMatch(
+                /`rulebook changelog add` fragment per PR, never CHANGELOG\.md edits/
+            );
             expect(s).toContain('.rulebook/specs/orchestration.md');
             expect(s).not.toMatch(/never does the work itself/i);
             expect(s).not.toMatch(/Rulebook never blocks or\s+mandates orchestration/);
@@ -205,7 +207,7 @@ describe('directive guards', () => {
             expect(s).toMatch(/archive their tracked task/i);
             expect(s).toMatch(/pause\/restart stalled agents/i);
             // F-023: the main session's own edits are named; no per-task review.
-            expect(s).toMatch(/own edits: CHANGELOG, commits/);
+            expect(s).toMatch(/own edits: changelog fragments, commits/);
             expect(s).not.toMatch(/review, then update/);
         });
 

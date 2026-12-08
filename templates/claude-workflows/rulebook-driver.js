@@ -6,7 +6,7 @@ export const meta = {
     { title: 'Discover', detail: 'find first unchecked item (lowest phase)', model: 'haiku' },
     { title: 'Implement', detail: 'dev implements; independent fable reviewer gates; loop ≤3', model: 'opus' },
     { title: 'Review', detail: 'independent full SDD+TDD review', model: 'fable' },
-    { title: 'Document', detail: 'docs-writer updates README/CHANGELOG', model: 'opus' },
+    { title: 'Document', detail: 'docs-writer updates README + changelog fragment', model: 'opus' },
     { title: 'Commit', detail: 'commit the approved item (conventional, hooks must pass)', model: 'opus' },
     { title: 'Fanout', detail: 'OPT-IN ({ fanout: true }) review-fanout adversarial review of the task changeset', model: 'opus' },
     { title: 'Gate', detail: 'release-gate go/no-go once the backlog is drained', model: 'opus' },
@@ -234,7 +234,7 @@ Specs: ${task.specPaths.join(', ')}
 
 Update the application documentation to reflect what shipped (do NOT commit — the driver commits next):
 1. Run \`git --no-pager diff\` to see exactly what changed.
-2. Update CHANGELOG.md with a conventional-commit-style entry under the unreleased section.
+2. For a user-visible change, add a changelog fragment: \`rulebook changelog add --type <added|changed|deprecated|removed|fixed|security> --message "<markdown>"\` (one file in .rulebook/changes/). Never edit CHANGELOG.md directly.
 3. Update README.md only if public/user-facing behavior changed.
 Keep all docs in English. Do not document behavior that is not present in the diff.
 Report which documentation files you updated.`,

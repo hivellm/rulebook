@@ -89,7 +89,7 @@ async function defaultConfirm(message: string): Promise<boolean> {
 }
 
 /** `rulebookDir` from `.rulebook/rulebook.json`, read without the side effects of ConfigManager. */
-function readRulebookDir(projectRoot: string): string {
+export function readRulebookDir(projectRoot: string): string {
     try {
         const config: unknown = JSON.parse(
             readFileSync(join(projectRoot, '.rulebook', 'rulebook.json'), 'utf-8')
