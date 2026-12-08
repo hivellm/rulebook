@@ -496,6 +496,7 @@ Full documentation in [`/docs`](docs/):
 - [Usage Examples](docs/usage-examples.md) — end-to-end flows for every workflow
 - [Getting Started](docs/guides/GETTING_STARTED.md)
 - [Best Practices](docs/guides/BEST_PRACTICES.md)
+- [Team Mode](docs/guides/team-mode.md) — per-developer tasks when several people share a repo (7.6+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.
 

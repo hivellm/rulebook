@@ -78,6 +78,39 @@ describe('protect-task-scaffolding.sh (v7 path-only guard)', () => {
         expect(decision).toBe('none');
     });
 
+    it('denies creating a nested team-mode proposal.md (tasks/<handle>/<id>/)', () => {
+        const { decision } = runGuard({
+            tool_name: 'Write',
+            tool_input: {
+                file_path: '/missing/.rulebook/tasks/jane-doe/phase1_x/proposal.md',
+                content: '# Proposal',
+            },
+        });
+        expect(decision).toBe('deny');
+    });
+
+    it('denies creating a nested team-mode .metadata.json', () => {
+        const { decision } = runGuard({
+            tool_name: 'Write',
+            tool_input: {
+                file_path: '/missing/.rulebook/tasks/jane-doe/phase1_x/.metadata.json',
+                content: '{}',
+            },
+        });
+        expect(decision).toBe('deny');
+    });
+
+    it('allows nested team-mode tasks.md writes', () => {
+        const { decision } = runGuard({
+            tool_name: 'Write',
+            tool_input: {
+                file_path: '/missing/.rulebook/tasks/jane-doe/phase1_x/tasks.md',
+                content: '- [ ] one item',
+            },
+        });
+        expect(decision).toBe('none');
+    });
+
     it('allows editing an existing proposal.md', () => {
         // Create a real scaffolding file inside the repo tmp area for the check.
         const fs = require('fs') as typeof import('fs');

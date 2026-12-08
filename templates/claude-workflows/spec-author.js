@@ -79,7 +79,7 @@ phase('Research')
 const research = await agent(
   `Research context for authoring a rulebook task spec on: "${topic}".
 Read-only. Gather:
-1. Existing specs under .rulebook/specs/ and any related task specs in .rulebook/tasks/*/specs/ that overlap this topic.
+1. Existing specs under .rulebook/specs/ and any related task specs in .rulebook/tasks/**/specs/ that overlap this topic.
 2. The relevant source code, types, and conventions this spec will govern.
 3. The required rulebook spec format (read .rulebook/specs/rulebook.md if present): ## ADDED/MODIFIED/REMOVED headers, "### Requirement: <name>" with SHALL/MUST, "#### Scenario:" with Given/When/Then.
 Report a concise map: what already exists, what this spec must cover, conventions to follow, and obvious risks.`,

@@ -342,7 +342,7 @@ for (let i = 1; i <= MAX_ITEMS; i++) {
 
 Steps:
 1. Read .rulebook/STATE.md to find the active task id.
-2. Open .rulebook/tasks/<active-task>/tasks.md (fall back to the lowest-numbered task directory if STATE.md is stale or the active task is fully checked).
+2. Open that task's tasks.md: .rulebook/tasks/<active-task>/tasks.md, or .rulebook/tasks/<handle>/<active-task>/tasks.md in team mode (tasks.team.enabled in .rulebook/rulebook.json) — find it with a glob on .rulebook/tasks/**/<active-task>/tasks.md (fall back to the lowest-numbered task directory if STATE.md is stale or the active task is fully checked).
 3. Find the first "- [ ]" item, top to bottom.
 4. Collect that task's spec material: proposal.md, tasks.md, and every specs/**/spec.md under the task directory.
 5. Run \`rulebook task questions <task-id>\` (or read "questions" in the task's .metadata.json). If an OPEN decision request exists, put its full operator prompt in awaitingDecision — the item cannot be worked until the operator answers. Otherwise awaitingDecision is "".

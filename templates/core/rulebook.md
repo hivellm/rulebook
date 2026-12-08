@@ -22,6 +22,24 @@ directories by hand.
 ```
 
 Never create README.md, PROCESS.md, or any other file in a task directory.
+In team mode (below) the task folder is `.rulebook/tasks/<handle>/<task-id>/`;
+to find any task's folder, look under `.rulebook/tasks/**/<task-id>/`.
+
+## Team mode (people sharing one repo — not Claude Code Agent Teams)
+
+Applies only when `.rulebook/rulebook.json` has `tasks.team.enabled: true`.
+
+- Each developer's tasks live in `.rulebook/tasks/<handle>/<task-id>/`. Task
+  ids stay unique project-wide and phase numbers are one shared sequence. The
+  archive stays flat (`.rulebook/archive/<date>-<task-id>/`).
+- `list` shows your tasks. Use `author:"all"` (CLI `--all`) only when the
+  developer asks for everyone's tasks.
+- A write that answers `{error:"author-unknown", suggested, fix}`: ask the
+  developer which handle to use (offer `suggested`), run the `fix` command
+  (`rulebook team whoami --set <handle>`), retry. Never pick a handle silently.
+- Never create a task in another handle's folder. Working on a teammate's task
+  is allowed (the response carries `owner`); moving it is
+  `rulebook task reassign <id> <handle>`.
 
 ## tasks.md rules
 
@@ -104,5 +122,7 @@ rulebook task list | show <id> | validate <id> [--strict]
 rulebook task create <id> --why .. --what .. --item .. [--item ..] [--from <file.json>]
 rulebook task update <id> --status <s> | --progress <n>
 rulebook task archive <id> [--yes]
+rulebook task list [--all] [--author <handle>]   # team mode
+rulebook team whoami [--set <handle>] | status   # team mode
 ```
 <!-- RULEBOOK:END -->

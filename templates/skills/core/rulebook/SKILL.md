@@ -34,6 +34,15 @@ Prefer the MCP tools (`rulebook_task/list/show/validate/archive`) when the MCP s
 └── specs/<module>/spec.md
 ```
 
+## Team mode (people sharing one repo — not Claude Code Agent Teams)
+
+Only when `.rulebook/rulebook.json` has `tasks.team.enabled: true`:
+
+- Tasks live in `.rulebook/tasks/<handle>/<task-id>/` (find one with `.rulebook/tasks/**/<task-id>/`). Ids stay unique project-wide; the archive stays flat.
+- `list` shows your tasks; use `author:"all"` (CLI `--all`) only when the developer asks for everyone's.
+- On `{error:"author-unknown", suggested, fix}`: ask the developer which handle to use (offer `suggested`), run `rulebook team whoami --set <handle>`, retry.
+- Never create a task in another handle's folder. Working on a teammate's task is fine (the response carries `owner`); `rulebook task reassign <id> <handle>` moves it.
+
 ## Formats
 
 `proposal.md`: `## Why` + `## What Changes` + `## Impact` (affected specs/code, breaking Y/N).
