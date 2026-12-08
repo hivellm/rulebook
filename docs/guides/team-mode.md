@@ -51,7 +51,12 @@ their agent keeps creating tasks in the old flat place. So the order matters:
 ## Enable (one person, once)
 
 Commit your work under `.rulebook/tasks/` first: `enable` refuses to
-run while that folder has uncommitted changes, and lists the files.
+run while that folder has uncommitted changes, and lists the files
+(`--dry-run` only warns about them).
+
+`enable` needs your handle. If none is set, it asks in a terminal (suggesting
+one from your git `user.name`) and saves the answer; in a script it stops and
+prints the `rulebook team whoami --set <handle>` command to run first.
 
 Preview the plan. Nothing is moved:
 
@@ -62,20 +67,29 @@ rulebook team enable --dry-run
 The plan is a table of each existing task and the handle it will move to.
 The handle is taken from the git author who created the task's `proposal.md`.
 Tasks git cannot attribute (never committed) go to whoever runs the command.
-Fix any wrong guess with `--assign`:
+An old task whose folder name has no `phase<N>_` prefix and looks like a
+handle (e.g. `cleanup`) is flagged: team mode would read it as a handle
+folder, so it moves in the same run. If anything in the plan cannot move
+safely (a bad handle, an id that already exists in a handle folder), the
+plan lists the problems and nothing moves. Fix any wrong guess with
+`--assign`:
 
 ```bash
 rulebook team enable --assign phase3_add-auth=jane-doe --assign phase4_cache=ravi
 ```
 
-Apply it (add `--yes` to skip the confirmation, e.g. in a script):
+Apply it. It asks for confirmation; add `--yes` to skip it (without a
+terminal and without `--yes` it prints the plan and exits with an error,
+moving nothing):
 
 ```bash
 rulebook team enable
 ```
 
-This moves each task with `git mv` (history is kept), writes `author` into each
-task's metadata and turns the mode on in `.rulebook/rulebook.json`:
+This moves each task with `git mv` (history is kept; a task git does not track,
+or a project that is not a git repository, gets a plain rename), writes
+`author` into each task's metadata and turns the mode on in
+`.rulebook/rulebook.json`, keeping the rest of `tasks` (such as `backend`):
 
 ```jsonc
 "tasks": {
@@ -84,7 +98,8 @@ task's metadata and turns the mode on in `.rulebook/rulebook.json`:
 ```
 
 `minVersion` records the oldest Rulebook that understands the layout. Commit
-everything as one commit and push it.
+everything as one commit and push it. Running `enable` again once the mode is
+on and no flat task is left does nothing ("nothing to migrate").
 
 ## Set your handle (every developer, once per clone)
 
@@ -119,7 +134,14 @@ rulebook team status                   # mode, your handle, tasks per handle
 ```
 
 Through the MCP tool, `rulebook_task {action:"list"}` shows your tasks too.
-Agents ask for everyone's (`author:"all"`) only when you ask them to.
+Agents ask for everyone's (`author:"all"`) only when you ask them to. Until
+you set a handle, the list shows everyone's tasks with a hint to set one.
+
+Your session start and `.rulebook/STATE.md` list your tasks (the active task
+is your first in-progress one) and only count your teammates'. Each handle
+folder has its own index, `.rulebook/tasks/<handle>/README.md`; the root
+`.rulebook/tasks/README.md` just links them (plus any legacy flat tasks), with
+no counts, so it no longer conflicts when two people change tasks at once.
 
 New tasks always go into your own folder, `.rulebook/tasks/<your-handle>/`.
 Everything else (create, validate, update, archive) works as before.
@@ -136,28 +158,35 @@ To hand a task over for good, move it:
 rulebook task reassign phase4_cache jane-doe
 ```
 
-This moves the folder to the new handle and records the change in the task's
-metadata. Commit it like any other change.
+This moves the folder to the new handle and records the new `author` in the
+task's metadata. Commit it like any other change. It only works with team mode
+on.
 
 ## Keeping the layout clean
 
 `rulebook update` never migrates on its own:
 
 - **Mode off, several people creating tasks** — it prints a one-line hint
-  that `rulebook team enable` exists.
+  that `rulebook team enable` exists. After `rulebook team disable` the mode is
+  recorded as off (`"enabled": false`) and the hint never shows again.
 - **Mode on, flat tasks found** (for example, created by someone still on an
   old version) — it lists them and offers to move them to their inferred
-  author.
+  author (same plan as `enable`). `rulebook update --yes` moves them without
+  asking; without a terminal and without `--yes` it only lists them.
 
 ## Disable
 
 ```bash
-rulebook team disable
+rulebook team disable --dry-run   # preview
+rulebook team disable             # asks first; --yes skips the question
 ```
 
 Moves every task back to `.rulebook/tasks/<task-id>/` and turns the mode off.
-Commit the result as one commit, and have teammates merge or rebase open
-branches after it, as with enabling.
+Like `enable`, it refuses while `.rulebook/tasks/` has uncommitted changes.
+If any task cannot move back (the same id in two handle folders, an id that
+already exists flat, or an id without a `phase<N>_` prefix), it lists them and
+moves nothing. Commit the result as one commit, and have teammates merge or
+rebase open branches after it, as with enabling.
 
 ## GitHub Issues backend
 

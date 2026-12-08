@@ -166,7 +166,7 @@
             ${task.status}
           </span>
         </div>
-        <div class="card-meta">${task.completedCount}/${task.taskCount} items done</div>
+        <div class="card-meta">${task.author ? escapeHtml(task.author) + ' · ' : ''}${task.completedCount}/${task.taskCount} items done</div>
         <div class="progress-bar">
           <div class="progress-fill" style="width: ${task.taskCount > 0 ? (task.completedCount / task.taskCount) * 100 : 0}%"></div>
         </div>

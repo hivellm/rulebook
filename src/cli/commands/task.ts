@@ -1,5 +1,8 @@
 import chalk from 'chalk';
+import { isAbsolute, resolve } from 'path';
 import { WorkspaceManager } from '../../core/workspace/workspace-manager.js';
+import type { TaskAuthorFilter, TaskBackend } from '../../core/tasks/task-backend.js';
+import type { RulebookTask } from '../../core/tasks/task-manager.js';
 
 interface WorkspaceTaskOptions {
     project?: string;
@@ -7,31 +10,19 @@ interface WorkspaceTaskOptions {
 }
 
 /**
- * Resolve a TaskManager for a specific project.
+ * Resolve the project root a task command targets.
  *
  * Resolution order:
  * 1. Explicit --project flag → find workspace config from cwd, route to named project
  * 2. Auto-detect → walk up from cwd to find workspace, match cwd to a project
  * 3. Fallback → single-project from cwd (no workspace)
+ *
+ * Exits the process when --project names no workspace or no project.
  */
-async function resolveTaskManager(
+export function resolveProjectRoot(
     cwd: string,
     options?: WorkspaceTaskOptions
-): Promise<{ taskManager: any; projectLabel?: string }> {
-    const { resolveTaskBackend } = await import('../../core/tasks/task-manager.js');
-    const { createConfigManager } = await import('../../core/state/config-manager.js');
-    const { isAbsolute, resolve } = await import('path');
-
-    const buildFromProjectRoot = async (projectRoot: string, label: string) => {
-        const configManager = createConfigManager(projectRoot);
-        const config = await configManager.loadConfig();
-        const rulebookDir = config.rulebookDir || '.rulebook';
-        return {
-            taskManager: await resolveTaskBackend(projectRoot, rulebookDir),
-            projectLabel: label,
-        };
-    };
-
+): { projectRoot: string; projectLabel?: string } {
     if (options?.project) {
         const ws = WorkspaceManager.findWorkspaceFromCwd(cwd);
         if (!ws) {
@@ -49,7 +40,7 @@ async function resolveTaskManager(
         const projectRoot = isAbsolute(project.path)
             ? project.path
             : resolve(ws.root, project.path);
-        return buildFromProjectRoot(projectRoot, project.name);
+        return { projectRoot, projectLabel: project.name };
     }
 
     const resolved = WorkspaceManager.resolveProjectFromCwd(cwd);
@@ -59,14 +50,24 @@ async function resolveTaskManager(
             const projectRoot = isAbsolute(project.path)
                 ? project.path
                 : resolve(resolved.root, project.path);
-            return buildFromProjectRoot(projectRoot, project.name);
+            return { projectRoot, projectLabel: project.name };
         }
     }
 
-    const configManager = createConfigManager(cwd);
-    const config = await configManager.loadConfig();
+    return { projectRoot: cwd };
+}
+
+/** Resolve the task backend a task command targets (project as in resolveProjectRoot). */
+async function resolveTaskManager(
+    cwd: string,
+    options?: WorkspaceTaskOptions
+): Promise<{ taskManager: any; projectLabel?: string }> {
+    const { resolveTaskBackend } = await import('../../core/tasks/task-manager.js');
+    const { createConfigManager } = await import('../../core/state/config-manager.js');
+    const { projectRoot, projectLabel } = resolveProjectRoot(cwd, options);
+    const config = await createConfigManager(projectRoot).loadConfig();
     const rulebookDir = config.rulebookDir || '.rulebook';
-    return { taskManager: await resolveTaskBackend(cwd, rulebookDir) };
+    return { taskManager: await resolveTaskBackend(projectRoot, rulebookDir), projectLabel };
 }
 
 /** Flags of `rulebook task create` (commander camel-cases `--impact-*`). */
@@ -147,9 +148,23 @@ export async function taskCreateCommand(
     }
 }
 
+/** Team-mode filters of `rulebook task list`. */
+export interface TaskListAuthorOptions {
+    /** Every author's tasks (team mode). */
+    all?: boolean;
+    /** One author's tasks (team mode). */
+    author?: string;
+}
+
+/**
+ * `rulebook task list`. Team mode: my tasks by default (all of them, with a
+ * hint, when my handle is unknown), `--all` / `--author <handle>` widen it,
+ * and an Author column is shown. Mode off: unchanged output.
+ */
 export async function taskListCommand(
     includeArchived: boolean = false,
-    wsOptions?: WorkspaceTaskOptions
+    wsOptions?: WorkspaceTaskOptions,
+    authorOptions: TaskListAuthorOptions = {}
 ): Promise<void> {
     try {
         const cwd = process.cwd();
@@ -214,23 +229,56 @@ export async function taskListCommand(
         }
 
         const { taskManager, projectLabel } = await resolveTaskManager(cwd, wsOptions);
-        const tasks = await taskManager.listTasks(includeArchived);
+        const backend: TaskBackend = taskManager;
+        const team = backend.isTeamMode?.() === true;
+        let filter: TaskAuthorFilter | undefined;
+        let scope = '';
+        if (team) {
+            if (authorOptions.author) {
+                filter = { author: authorOptions.author };
+                scope = ` — author ${authorOptions.author}`;
+            } else if (!authorOptions.all) {
+                const me = (await backend.currentAuthor?.()) ?? null;
+                if (me) {
+                    filter = { author: me };
+                    scope = ` — yours (${me}); --all for everyone's`;
+                } else {
+                    console.log(
+                        chalk.gray(
+                            'Your handle is not set, so every task is listed (rulebook team whoami --set <handle>).'
+                        )
+                    );
+                }
+            }
+        } else if (authorOptions.all || authorOptions.author) {
+            console.log(chalk.gray('Team mode is off: --all/--author are ignored.'));
+        }
+        const tasks: RulebookTask[] = await backend.listTasks(includeArchived, filter);
 
         if (tasks.length === 0) {
-            console.log(chalk.gray('No tasks found'));
+            console.log(chalk.gray(`No tasks found${scope}`));
             return;
         }
 
         const header = projectLabel
-            ? `\n📋 Rulebook Tasks [${projectLabel}]\n`
-            : '\n📋 Rulebook Tasks\n';
+            ? `\n📋 Rulebook Tasks [${projectLabel}]${scope}\n`
+            : `\n📋 Rulebook Tasks${scope}\n`;
         console.log(chalk.bold.blue(header));
 
-        const activeTasks = tasks.filter((t: any) => !t.archivedAt);
-        const archivedTasks = tasks.filter((t: any) => t.archivedAt);
+        const activeTasks = tasks.filter((t) => !t.archivedAt);
+        const archivedTasks = tasks.filter((t) => t.archivedAt);
+        // Team mode: an Author column ("-" for a legacy task with no author).
+        const authorWidth = Math.max(6, ...tasks.map((t) => (t.author ?? '-').length));
+        const authorCol = (task: RulebookTask): string =>
+            team ? `${chalk.cyan((task.author ?? '-').padEnd(authorWidth))} ` : '';
 
         if (activeTasks.length > 0) {
             console.log(chalk.bold('Active Tasks:'));
+            if (team) {
+                console.log(
+                    chalk.gray(`  ${'Status'.padEnd(12)} ${'Author'.padEnd(authorWidth)} Task`)
+                );
+            }
             for (const task of activeTasks) {
                 const statusColor =
                     task.status === 'completed'
@@ -241,7 +289,7 @@ export async function taskListCommand(
                             ? chalk.red
                             : chalk.gray;
                 console.log(
-                    `  ${statusColor(task.status.padEnd(12))} ${chalk.white(task.id)} - ${chalk.gray(task.title)}`
+                    `  ${statusColor(task.status.padEnd(12))} ${authorCol(task)}${chalk.white(task.id)} - ${chalk.gray(task.title)}`
                 );
             }
             console.log('');
@@ -251,7 +299,7 @@ export async function taskListCommand(
             console.log(chalk.bold('Archived Tasks:'));
             for (const task of archivedTasks) {
                 console.log(
-                    `  ${chalk.gray('archived'.padEnd(12))} ${chalk.white(task.id)} - ${chalk.gray(task.title)} ${chalk.dim(`(${task.archivedAt})`)}`
+                    `  ${chalk.gray('archived'.padEnd(12))} ${authorCol(task)}${chalk.white(task.id)} - ${chalk.gray(task.title)} ${chalk.dim(`(${task.archivedAt})`)}`
                 );
             }
             console.log('');
@@ -361,6 +409,55 @@ export async function taskArchiveCommand(
         console.log(chalk.green(`✅ ${prefix}Task ${taskId} archived successfully`));
     } catch (error: any) {
         console.error(chalk.red(`❌ Failed to archive task: ${error.message}`));
+        process.exit(1);
+    }
+}
+
+/**
+ * `rulebook task reassign <id> <handle>` (team mode): move the task folder to
+ * `tasks/<handle>/` and record the new author in its metadata. Refused when
+ * team mode is off or the backend has no folders.
+ */
+export async function taskReassignCommand(
+    taskId: string,
+    handle: string,
+    wsOptions?: WorkspaceTaskOptions
+): Promise<void> {
+    try {
+        const { TaskManager } = await import('../../core/tasks/task-manager.js');
+        const { validateHandle } = await import('../../core/tasks/identity.js');
+        const { taskManager, projectLabel } = await resolveTaskManager(process.cwd(), wsOptions);
+        if (!(taskManager instanceof TaskManager)) {
+            console.error(chalk.red('❌ reassign moves task folders; the GitHub backend has none'));
+            process.exit(1);
+            return;
+        }
+        if (!taskManager.isTeamMode()) {
+            console.error(
+                chalk.red(
+                    '❌ Team mode is off: tasks have no author folders (rulebook team enable)'
+                )
+            );
+            process.exit(1);
+            return;
+        }
+        const check = validateHandle(handle);
+        if (!check.valid) {
+            console.error(chalk.red(`❌ ${check.error}`));
+            process.exit(1);
+            return;
+        }
+        await taskManager.moveTask(taskId, handle);
+        await taskManager.refreshIndexes();
+        const prefix = projectLabel ? `[${projectLabel}] ` : '';
+        console.log(chalk.green(`✅ ${prefix}Task ${taskId} now belongs to ${handle}`));
+        console.log(chalk.gray('  Commit the move like any other change.'));
+    } catch (error: unknown) {
+        console.error(
+            chalk.red(
+                `❌ Failed to reassign task: ${error instanceof Error ? error.message : String(error)}`
+            )
+        );
         process.exit(1);
     }
 }

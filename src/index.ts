@@ -195,12 +195,31 @@ taskCommand
     .option('--archived', 'Include archived tasks')
     .option('--project <name>', 'Target a specific workspace project')
     .option('--all-projects', 'List tasks from all workspace projects')
-    .action((options: { archived?: boolean; project?: string; allProjects?: boolean }) =>
-        taskListCommand(options.archived || false, {
-            project: options.project,
-            allProjects: options.allProjects,
-        })
+    .option('--all', "Team mode: every author's tasks (default: yours)")
+    .option('--author <handle>', "Team mode: one author's tasks")
+    .action(
+        (options: {
+            archived?: boolean;
+            project?: string;
+            allProjects?: boolean;
+            all?: boolean;
+            author?: string;
+        }) =>
+            taskListCommand(
+                options.archived || false,
+                { project: options.project, allProjects: options.allProjects },
+                { all: options.all, author: options.author }
+            )
     );
+
+taskCommand
+    .command('reassign <task-id> <handle>')
+    .description('Team mode: move a task to another author folder')
+    .option('--project <name>', 'Target a specific workspace project')
+    .action(async (taskId: string, handle: string, options: { project?: string }) => {
+        const { taskReassignCommand } = await import('./cli/commands/task.js');
+        await taskReassignCommand(taskId, handle, { project: options.project });
+    });
 
 taskCommand
     .command('show <task-id>')
@@ -282,13 +301,13 @@ taskCommand
     .option('--project <name>', 'Target a specific workspace project')
     .action(async (_options: { project?: string }) => {
         const chalk = (await import('chalk')).default;
-        const { TaskManager } = await import('./core/tasks/task-manager.js');
+        const { resolveTaskBackend } = await import('./core/tasks/task-manager.js');
         const { ConfigManager } = await import('./core/state/config-manager.js');
         const cwd = process.cwd();
         const cm = new ConfigManager(cwd);
         const config = await cm.loadConfig();
         const rulebookDir = config?.rulebookDir || '.rulebook';
-        const tm = new TaskManager(cwd, rulebookDir);
+        const tm = await resolveTaskBackend(cwd, rulebookDir);
         const tasks = await tm.listTasks();
         const blockers: Array<{ taskId: string; blocks: string[]; cascadeImpact: number }> = [];
 
@@ -334,13 +353,13 @@ taskCommand
     .description('Show what blocks a specific task')
     .action(async (taskId: string) => {
         const chalk = (await import('chalk')).default;
-        const { TaskManager } = await import('./core/tasks/task-manager.js');
+        const { resolveTaskBackend } = await import('./core/tasks/task-manager.js');
         const { ConfigManager } = await import('./core/state/config-manager.js');
         const cwd = process.cwd();
         const cm = new ConfigManager(cwd);
         const config = await cm.loadConfig();
         const rulebookDir = config?.rulebookDir || '.rulebook';
-        const tm = new TaskManager(cwd, rulebookDir);
+        const tm = await resolveTaskBackend(cwd, rulebookDir);
         const metadata = await tm.getTaskMetadata(taskId);
         if (!metadata) {
             console.log(chalk.yellow(`Task "${taskId}" not found or has no metadata.`));
@@ -372,6 +391,65 @@ program
             status: options.status,
         })
     );
+
+// Team mode (v7.6): per-author task folders for people sharing a repo — not
+// Claude Code Agent Teams.
+const teamCommand = program
+    .command('team')
+    .description("Team mode: keep each developer's tasks in their own folder");
+
+teamCommand
+    .command('enable')
+    .description('Move flat tasks into tasks/<handle>/ (author from git) and turn team mode on')
+    .option('--dry-run', 'Print the plan without changing anything')
+    .option('-y, --yes', 'Apply without confirmation')
+    .option(
+        '--assign <id=handle>',
+        'Override the inferred author of a task (repeatable)',
+        (value: string, previous: string[] = []) => [...previous, value]
+    )
+    .option('--project <name>', 'Target a specific workspace project')
+    .action(
+        async (options: {
+            dryRun?: boolean;
+            yes?: boolean;
+            assign?: string[];
+            project?: string;
+        }) => {
+            const { teamEnableCommand } = await import('./cli/commands/team.js');
+            process.exitCode = await teamEnableCommand(options);
+        }
+    );
+
+teamCommand
+    .command('disable')
+    .description('Move every task back to tasks/<task-id>/ and turn team mode off')
+    .option('--dry-run', 'Print the plan without changing anything')
+    .option('-y, --yes', 'Apply without confirmation')
+    .option('--project <name>', 'Target a specific workspace project')
+    .action(async (options: { dryRun?: boolean; yes?: boolean; project?: string }) => {
+        const { teamDisableCommand } = await import('./cli/commands/team.js');
+        process.exitCode = await teamDisableCommand(options);
+    });
+
+teamCommand
+    .command('whoami')
+    .description('Show your handle in this repo, or save it with --set')
+    .option('--set <handle>', 'Save your handle for this clone (local git config)')
+    .option('--project <name>', 'Target a specific workspace project')
+    .action(async (options: { set?: string; project?: string }) => {
+        const { teamWhoamiCommand } = await import('./cli/commands/team.js');
+        process.exitCode = await teamWhoamiCommand(options);
+    });
+
+teamCommand
+    .command('status')
+    .description('Mode, your handle, tasks per handle and legacy flat tasks')
+    .option('--project <name>', 'Target a specific workspace project')
+    .action(async (options: { project?: string }) => {
+        const { teamStatusCommand } = await import('./cli/commands/team.js');
+        process.exitCode = await teamStatusCommand(options);
+    });
 
 program
     .command('update')

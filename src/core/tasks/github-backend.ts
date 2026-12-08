@@ -1,8 +1,10 @@
 import { execFile } from 'child_process';
+import { readFileSync } from 'fs';
 import { promisify } from 'util';
 import {
     renderProposal,
     renderTasks,
+    teamEnabledIn,
     validateLoadedTask,
     validateTaskContent,
     type RulebookTask,
@@ -13,6 +15,7 @@ import {
     DEFAULT_TASK_LABEL,
     STATUS_LABEL_PREFIX,
     type GitHubBackendOptions,
+    type TaskAuthorFilter,
     type TaskBackend,
 } from './task-backend.js';
 import {
@@ -48,10 +51,14 @@ const execFileAsync = promisify(execFile);
 export class GitHubTaskBackend implements TaskBackend {
     private readonly repo?: string;
     private readonly label: string;
+    private readonly configPath?: string;
+    /** `gh` login of the current user, looked up once (undefined = not yet). */
+    private login: string | null | undefined;
 
     constructor(options: GitHubBackendOptions = {}) {
         this.repo = options.repo;
         this.label = options.label || DEFAULT_TASK_LABEL;
+        this.configPath = options.configPath;
     }
 
     // ── gh plumbing ──────────────────────────────────────────────────────
@@ -175,7 +182,11 @@ export class GitHubTaskBackend implements TaskBackend {
 
     // ── issue lookup ─────────────────────────────────────────────────────
 
-    private async listIssues(state: 'open' | 'closed' | 'all'): Promise<GhIssue[]> {
+    /** `author` narrows to one issue author (`@me` = the authenticated user). */
+    private async listIssues(
+        state: 'open' | 'closed' | 'all',
+        author?: string
+    ): Promise<GhIssue[]> {
         const stdout = await this.gh([
             'issue',
             'list',
@@ -183,10 +194,11 @@ export class GitHubTaskBackend implements TaskBackend {
             this.label,
             '--state',
             state,
+            ...(author ? ['--author', author] : []),
             '--limit',
             '500',
             '--json',
-            'number,title,body,state,labels,createdAt,updatedAt,closedAt',
+            'number,title,body,state,labels,createdAt,updatedAt,closedAt,author',
         ]);
         try {
             return JSON.parse(stdout || '[]') as GhIssue[];
@@ -219,6 +231,7 @@ export class GitHubTaskBackend implements TaskBackend {
             ...decoded,
         };
         if (issue.closedAt) task.archivedAt = issue.closedAt.split('T')[0];
+        if (issue.author?.login) task.author = issue.author.login;
         return task;
     }
 
@@ -274,9 +287,40 @@ export class GitHubTaskBackend implements TaskBackend {
         ]);
     }
 
-    async listTasks(includeArchived: boolean = false): Promise<RulebookTask[]> {
-        const issues = await this.listIssues(includeArchived ? 'all' : 'open');
+    /** The author is the issue's author; mine = `gh issue list --author @me`. */
+    async listTasks(
+        includeArchived: boolean = false,
+        filter?: TaskAuthorFilter
+    ): Promise<RulebookTask[]> {
+        const author = filter ? ('mine' in filter ? '@me' : filter.author) : undefined;
+        const issues = await this.listIssues(includeArchived ? 'all' : 'open', author);
         return issues.map((i) => GitHubTaskBackend.toTask(i));
+    }
+
+    /** Team mode is `tasks.team.enabled` in rulebook.json, re-read on every call. */
+    isTeamMode(): boolean {
+        if (!this.configPath) return false;
+        try {
+            return teamEnabledIn(readFileSync(this.configPath, 'utf-8'));
+        } catch {
+            return false;
+        }
+    }
+
+    /** The authenticated `gh` user's login, looked up once; null when gh cannot tell. */
+    async currentAuthor(): Promise<string | null> {
+        if (this.login === undefined) {
+            try {
+                // `gh api` takes no --repo, so this bypasses this.gh().
+                const { stdout } = await execFileAsync('gh', ['api', 'user', '--jq', '.login'], {
+                    windowsHide: true,
+                });
+                this.login = stdout.trim() || null;
+            } catch {
+                this.login = null;
+            }
+        }
+        return this.login;
     }
 
     async loadTask(taskId: string): Promise<RulebookTask | null> {
@@ -466,6 +510,7 @@ interface GhIssue {
     createdAt?: string;
     updatedAt?: string;
     closedAt?: string | null;
+    author?: { login?: string } | null;
 }
 
 export function createGitHubTaskBackend(options: GitHubBackendOptions = {}): GitHubTaskBackend {

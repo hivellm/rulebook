@@ -59,6 +59,8 @@ export interface AgentTeam {
 
 export interface TaskInfo {
     id: string;
+    /** Team mode: the task's author (metadata, else its handle folder). */
+    author?: string;
     status: 'active' | 'completed' | 'archived';
     hasProposal: boolean;
     taskCount: number;
@@ -83,6 +85,73 @@ export interface MemorySearchResult {
     title: string;
     type: string;
     score: number;
+}
+
+/** Same rules as the CLI (src/core/tasks/identity.ts, task-manager.ts). */
+const PHASE_PREFIX = /^phased+[a-z]?_/;
+const HANDLE = /^[a-z0-9][a-z0-9-]{0,38}$/;
+const RESERVED_HANDLES = ['archive', 'readme'];
+
+function isDir(path: string): boolean {
+    try {
+        return statSync(path).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
+/** True when `.rulebook/rulebook.json` has `tasks.team.enabled === true`. */
+function isTeamMode(root: string): boolean {
+    try {
+        const config = JSON.parse(readFileSync(join(root, '.rulebook', 'rulebook.json'), 'utf-8'));
+        return config?.tasks?.team?.enabled === true;
+    } catch {
+        return false;
+    }
+}
+
+/** A task folder found under `.rulebook/tasks/`; `handle` is null for a flat task. */
+interface TaskDir {
+    id: string;
+    dir: string;
+    handle: string | null;
+}
+
+/**
+ * Every active task folder of one workspace root. Mode off: each top-level
+ * folder except `archive`. Team mode reads two levels: a phase-prefixed
+ * top-level folder is a legacy flat task, a valid handle folder holds that
+ * author's tasks, anything else is skipped.
+ */
+function listTaskDirs(root: string): TaskDir[] {
+    const tasksDir = join(root, '.rulebook', 'tasks');
+    if (!existsSync(tasksDir)) return [];
+    const team = isTeamMode(root);
+    const out: TaskDir[] = [];
+    for (const entry of readdirSync(tasksDir)) {
+        const dir = join(tasksDir, entry);
+        if (entry === 'archive' || !isDir(dir)) continue;
+        if (!team || PHASE_PREFIX.test(entry)) {
+            out.push({ id: entry, dir, handle: null });
+        } else if (HANDLE.test(entry) && !RESERVED_HANDLES.includes(entry)) {
+            for (const child of readdirSync(dir)) {
+                const childDir = join(dir, child);
+                if (!child.startsWith('.') && isDir(childDir)) {
+                    out.push({ id: child, dir: childDir, handle: entry });
+                }
+            }
+        }
+    }
+    return out;
+}
+
+/** Author from the task's metadata, else the handle folder it sits in. */
+function readAuthor(task: TaskDir): string | undefined {
+    try {
+        const meta = JSON.parse(readFileSync(join(task.dir, '.metadata.json'), 'utf-8'));
+        if (typeof meta?.author === 'string' && meta.author) return meta.author;
+    } catch { /* no metadata */ }
+    return task.handle ?? undefined;
 }
 
 export class RulebookClient {
@@ -115,16 +184,9 @@ export class RulebookClient {
         const tasks: TaskInfo[] = [];
 
         for (const root of this.roots) {
-            const tasksDir = join(root, '.rulebook', 'tasks');
-            if (!existsSync(tasksDir)) continue;
-
             try {
-                const entries = readdirSync(tasksDir);
-                for (const entry of entries) {
-                    if (entry === 'archive') continue;
-                    const taskPath = join(tasksDir, entry);
-                    if (!statSync(taskPath).isDirectory()) continue;
-
+                for (const found of listTaskDirs(root)) {
+                    const taskPath = found.dir;
                     const tasksFile = join(taskPath, 'tasks.md');
                     let taskCount = 0;
                     let completedCount = 0;
@@ -139,8 +201,10 @@ export class RulebookClient {
                         }
                     }
 
+                    const author = readAuthor(found);
                     tasks.push({
-                        id: entry,
+                        id: found.id,
+                        ...(author ? { author } : {}),
                         status: completedCount === taskCount && taskCount > 0 ? 'completed' : 'active',
                         hasProposal: existsSync(join(taskPath, 'proposal.md')),
                         taskCount,
@@ -153,13 +217,23 @@ export class RulebookClient {
         return tasks;
     }
 
-    /** Get task details (searches all roots) */
-    getTaskDetails(taskId: string): string | null {
+    /** Locate an active task's folder in any root, in either layout. */
+    findTask(taskId: string): { root: string; dir: string } | null {
         for (const root of this.roots) {
-            const f = join(root, '.rulebook', 'tasks', taskId, 'tasks.md');
-            if (existsSync(f)) return readFileSync(f, 'utf-8');
+            try {
+                const found = listTaskDirs(root).find((t) => t.id === taskId);
+                if (found) return { root, dir: found.dir };
+            } catch { /* ignore */ }
         }
         return null;
+    }
+
+    /** Get task details (searches all roots) */
+    getTaskDetails(taskId: string): string | null {
+        const found = this.findTask(taskId);
+        if (!found) return null;
+        const f = join(found.dir, 'tasks.md');
+        return existsSync(f) ? readFileSync(f, 'utf-8') : null;
     }
 
     /** Get memory stats (aggregated across all roots) */
@@ -331,12 +405,8 @@ export class RulebookClient {
 
     /** Archive a task (finds the right root) */
     archiveTask(taskId: string): boolean {
-        for (const root of this.roots) {
-            if (existsSync(join(root, '.rulebook', 'tasks', taskId))) {
-                return this.exec(`task archive ${taskId}`, root) !== null;
-            }
-        }
-        return false;
+        const found = this.findTask(taskId);
+        return found !== null && this.exec(`task archive ${taskId}`, found.root) !== null;
     }
 
     /** Trigger reindex (all roots) */

@@ -22,6 +22,48 @@ Off by default — nothing changes until a project runs `rulebook team enable`.
   `git config rulebook.user` (local, never committed). Without either, creating
   a task fails with `author-unknown`, a handle suggested from `user.name`, and
   the command that fixes it. Reads never spawn git.
+- **`rulebook_task` `author` parameter** (`"me"`, `"all"` or a handle). In team
+  mode `list` shows your tasks with an `author` per task; with no handle set it
+  falls back to everyone's plus a `hint`. `author-unknown` comes back as a
+  structured failure (`error`, `suggested`, `fix`, `message`), and actions on a
+  teammate's task add `owner` to the response (allowed, not blocked). MCP schema
+  6,125 → 6,190 bytes (budget 6,260).
+- **GitHub backend authors**: `author` is the issue author; "my tasks" lists
+  with `gh issue list --author @me`. The backend re-reads `tasks.team.enabled`
+  per call, like the file backend.
+- **`rulebook team enable [--dry-run] [--yes] [--assign <id>=<handle>]`**: the
+  one migration step. Refuses while `.rulebook/tasks/` has uncommitted changes
+  (a dry run only warns), resolves your handle (asks in a terminal, saves it),
+  plans each flat task's author (`--assign`, else the git author who added its
+  `proposal.md`, else you), prints the plan, then moves with `git mv` (plain
+  rename outside git), writes `author`, sets `tasks.team = { enabled: true,
+  minVersion: "7.6.0" }` keeping the other `tasks.*` keys, and prints the
+  rollout steps. Any unsafe move (id clash, bad handle) stops the run before
+  anything moves; rerunning once migrated is a no-op.
+- **`rulebook team disable | whoami [--set <handle>] | status`**: move every task
+  back flat (refused on any id clash, nothing moved) and record
+  `enabled: false`; show or save your handle; show the mode, your handle, tasks
+  per handle, legacy flat tasks and `minVersion` against the running version.
+- **`rulebook task list --all | --author <handle>`** (team mode: your tasks by
+  default, with an Author column; unchanged with the mode off) and
+  **`rulebook task reassign <id> <handle>`**.
+- **`rulebook update` team step**: with the mode never decided and 2+ git
+  authors under `tasks/`, one hint line (one git call, none outside git); with
+  the mode on, lists flat tasks and offers to move them (`--yes` moves them,
+  no terminal only lists). Never migrates by surprise.
+
+### Changed
+
+- **Team mode views are per developer.** `rulebook_session start` and
+  `STATE.md` show your tasks (active task = your first in-progress one) and only
+  count teammates' (`teammateTasks`, "Teammates: N"). Each handle folder gets
+  its own `tasks/<handle>/README.md`; the root `tasks/README.md` becomes a
+  static list of those indexes and legacy flat tasks, with no counts, so it no
+  longer conflicts between developers. Mode off: output unchanged, byte for byte.
+- `rulebook continue` reads tasks through `TaskManager` (custom `rulebookDir`,
+  both layouts); `task blockers` / `task blocked-by` use the configured backend.
+- VS Code extension: reads handle folders and legacy flat tasks, shows the
+  author, and points "Update via AI" at the task's real folder.
 
 ### Fixed
 

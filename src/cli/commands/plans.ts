@@ -134,7 +134,6 @@ export async function continueCommand(): Promise<void> {
     const { exec } = await import('child_process');
     const { promisify } = await import('util');
     const execAsync = promisify(exec);
-    const fs = await import('fs/promises');
 
     console.log(chalk.bold.blue('\n🔄 Generating session continuity context...\n'));
 
@@ -152,32 +151,32 @@ export async function continueCommand(): Promise<void> {
         sections.push(plansParts.join('\n'));
     }
 
-    const tasksDir = path.join(cwd, '.rulebook', 'tasks');
-    if (existsSync(tasksDir)) {
-        const taskSummaries: string[] = [];
-        try {
-            const entries = await fs.readdir(tasksDir, { withFileTypes: true });
-            for (const entry of entries) {
-                if (!entry.isDirectory() || entry.name === 'archive') continue;
-                const tasksPath = path.join(tasksDir, entry.name, 'tasks.md');
-                if (!existsSync(tasksPath)) continue;
-                const content = await fs.readFile(tasksPath, 'utf-8');
-                const pending = content
-                    .split('\n')
-                    .filter((l) => l.match(/^- \[ \]/))
-                    .map((l) => l.replace(/^- \[ \]\s*/, '').trim())
-                    .slice(0, 3);
-                if (pending.length > 0) {
-                    taskSummaries.push(`**${entry.name}** (${pending.length}+ pending):`);
-                    pending.forEach((p) => taskSummaries.push(`  - ${p}`));
-                }
+    // Through TaskManager so a custom rulebookDir and the team layout
+    // (tasks/<handle>/<id>/) are read like everywhere else (F-007).
+    let rulebookDir = '.rulebook';
+    if (existsSync(path.join(cwd, '.rulebook', 'rulebook.json'))) {
+        const { createConfigManager } = await import('../../core/state/config-manager.js');
+        rulebookDir = (await createConfigManager(cwd).loadConfig()).rulebookDir || '.rulebook';
+    }
+    const taskSummaries: string[] = [];
+    try {
+        const { TaskManager } = await import('../../core/tasks/task-manager.js');
+        for (const task of await new TaskManager(cwd, rulebookDir).listTasks(false)) {
+            const pending = (task.tasks ?? '')
+                .split('\n')
+                .filter((l) => l.match(/^- \[ \]/))
+                .map((l) => l.replace(/^- \[ \]\s*/, '').trim())
+                .slice(0, 3);
+            if (pending.length > 0) {
+                taskSummaries.push(`**${task.id}** (${pending.length}+ pending):`);
+                pending.forEach((p) => taskSummaries.push(`  - ${p}`));
             }
-        } catch {
-            // ignore
         }
-        if (taskSummaries.length > 0) {
-            sections.push('## Pending Tasks\n' + taskSummaries.join('\n'));
-        }
+    } catch {
+        // ignore
+    }
+    if (taskSummaries.length > 0) {
+        sections.push('## Pending Tasks\n' + taskSummaries.join('\n'));
     }
 
     try {

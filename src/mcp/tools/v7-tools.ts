@@ -1,6 +1,9 @@
 import { z } from 'zod/v3'; // same type copy as the MCP SDK — see tools/context.ts
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolContext } from './context.js';
+import type { AuthorUnknownError } from '../../core/tasks/identity.js';
+import type { TaskBackend } from '../../core/tasks/task-backend.js';
+import type { RulebookTask } from '../../core/tasks/task-manager.js';
 
 /**
  * v7 consolidated MCP surface (F-003/F-005): 26 per-verb tools collapsed into
@@ -25,7 +28,30 @@ function ok(payload: Record<string, unknown>): ToolResult {
     return { content: [{ type: 'text', text: JSON.stringify({ success: true, ...payload }) }] };
 }
 
+/** Duck-typed so this module never loads identity.ts just to fail. */
+function isAuthorUnknown(error: unknown): error is AuthorUnknownError {
+    return error instanceof Error && 'code' in error && error.code === 'author-unknown';
+}
+
 function fail(error: unknown): ToolResult {
+    // Team mode without a handle: structured, so the agent asks the developer
+    // (offering `suggested`), runs `fix` and retries.
+    if (isAuthorUnknown(error)) {
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify({
+                        success: false,
+                        error: 'author-unknown',
+                        suggested: error.suggested,
+                        fix: error.fix,
+                        message: error.message,
+                    }),
+                },
+            ],
+        };
+    }
     return {
         content: [
             {
@@ -70,6 +96,45 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
 
     function routeProjectId(args: { projectId?: string; path?: string }): string | undefined {
         return args.projectId ?? inferProjectId(args.path);
+    }
+
+    /**
+     * Tasks by author (team mode, F-009): `author` is "me", "all" or a handle.
+     * Team mode defaults to "me"; when no handle is set that default falls back
+     * to everyone's tasks with a `hint` (an explicit "me" fails author-unknown).
+     * Mode off defaults to "all", so the result is what it always was.
+     */
+    async function listByAuthor(
+        tm: TaskBackend,
+        includeArchived: boolean,
+        author?: string
+    ): Promise<{ tasks: RulebookTask[]; team: boolean; hint?: string }> {
+        const team = tm.isTeamMode?.() ?? false;
+        const wanted = author ?? (team ? 'me' : 'all');
+        if (wanted === 'all') return { tasks: await tm.listTasks(includeArchived), team };
+        try {
+            const filter = wanted === 'me' ? { mine: true as const } : { author: wanted };
+            return { tasks: await tm.listTasks(includeArchived, filter), team };
+        } catch (error) {
+            if (author !== undefined || !isAuthorUnknown(error)) throw error;
+            return {
+                tasks: await tm.listTasks(includeArchived),
+                team,
+                hint: 'No handle set: showing every author. Ask the developer for one, then run "rulebook team whoami --set <handle>".',
+            };
+        }
+    }
+
+    /** Team mode: `{ owner }` when the task is a teammate's (allowed, just noted). */
+    async function ownerNote(
+        tm: TaskBackend,
+        taskOrId: string | RulebookTask | null
+    ): Promise<{ owner?: string }> {
+        if (!(tm.isTeamMode?.() ?? false)) return {};
+        const task = typeof taskOrId === 'string' ? await tm.loadTask(taskOrId) : taskOrId;
+        if (!task?.author) return {};
+        const me = (await tm.currentAuthor?.()) ?? null;
+        return task.author === me ? {} : { owner: task.author };
     }
 
     async function resolveRoot(projectId?: string, pathHint?: string): Promise<string> {
@@ -126,6 +191,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 blocks: z.string().optional().describe('ask: checklist item'),
                 questionId: z.string().optional().describe('answer: qN'),
                 answer: z.string().optional().describe('answer: decision'),
+                author: z.string().optional().describe('list: me|all|<handle>'),
                 path: z.string().optional().describe('file path → routes to its project'),
                 projectId: projectIdSchema,
             },
@@ -175,7 +241,12 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                         return ok({ taskId: args.taskId, message: 'created', items: items.length });
                     }
                     case 'list': {
-                        const tasks = await tm.listTasks(args.includeArchived || false);
+                        const scoped = await listByAuthor(
+                            tm,
+                            args.includeArchived || false,
+                            args.author
+                        );
+                        const tasks = scoped.tasks;
                         const filtered = args.status
                             ? tasks.filter((t) => t.status === args.status)
                             : tasks;
@@ -187,25 +258,30 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                                 recommended: q.recommended,
                             }))
                         );
+                        const hint = [
+                            scoped.hint,
+                            awaiting.length > 0 &&
+                                `${awaiting.length} decision request(s) await the operator — surface them before starting new work (action:"questions" for the full form).`,
+                        ]
+                            .filter(Boolean)
+                            .join(' ');
                         return ok({
                             tasks: filtered.map((t) => ({
                                 id: t.id,
                                 title: t.title,
                                 status: t.status,
+                                ...(scoped.team && t.author ? { author: t.author } : {}),
                                 updatedAt: t.updatedAt,
                                 openQuestions: openQuestions(t.questions).length,
                             })),
                             count: filtered.length,
-                            ...(awaiting.length > 0
-                                ? {
-                                      awaitingDecision: awaiting,
-                                      hint: `${awaiting.length} decision request(s) await the operator — surface them before starting new work (action:"questions" for the full form).`,
-                                  }
-                                : {}),
+                            ...(awaiting.length > 0 ? { awaitingDecision: awaiting } : {}),
+                            ...(hint ? { hint } : {}),
                         });
                     }
                     case 'ask': {
                         if (!args.question) return fail('ask requires question');
+                        const owner = await ownerNote(tm, args.taskId!);
                         const split = (o: string) => {
                             const [label, ...rest] = o.split(/\s+[—–-]{1,2}\s+/);
                             return {
@@ -226,11 +302,13 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                             taskStatus: 'blocked',
                             operatorPrompt: renderOperatorPrompt(args.taskId!, question),
                             instruction: ASK_INSTRUCTION,
+                            ...owner,
                         });
                     }
                     case 'answer': {
                         if (!args.questionId || !args.answer)
                             return fail('answer requires questionId and answer');
+                        const owner = await ownerNote(tm, args.taskId!);
                         const answered = await tm.answerQuestion(
                             args.taskId!,
                             args.questionId,
@@ -247,6 +325,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                                 remaining === 0
                                     ? 'answered — task unblocked, resume the blocked item'
                                     : `answered — ${remaining} open question(s) still block this task`,
+                            ...owner,
                         });
                     }
                     case 'questions': {
@@ -266,12 +345,15 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     }
                     case 'show': {
                         const task = await tm.showTask(args.taskId!);
-                        return ok({ task, found: task !== null });
+                        return ok({ task, found: task !== null, ...(await ownerNote(tm, task)) });
                     }
-                    case 'update':
+                    case 'update': {
+                        const owner = await ownerNote(tm, args.taskId!);
                         if (args.status) await tm.updateTaskStatus(args.taskId!, args.status);
-                        return ok({ taskId: args.taskId, message: 'updated' });
-                    case 'archive':
+                        return ok({ taskId: args.taskId, message: 'updated', ...owner });
+                    }
+                    case 'archive': {
+                        const owner = await ownerNote(tm, args.taskId!);
                         await tm.archiveTask(
                             args.taskId!,
                             args.skipValidation || false,
@@ -281,14 +363,18 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                             taskId: args.taskId,
                             message: 'archived',
                             contextTip: CONTEXT_TIP,
+                            ...owner,
                         });
+                    }
                     case 'validate': {
                         const v = await tm.validateTask(args.taskId!);
                         return ok({ valid: v.valid, errors: v.errors, warnings: v.warnings });
                     }
-                    case 'delete':
+                    case 'delete': {
+                        const owner = await ownerNote(tm, args.taskId!);
                         await tm.deleteTask(args.taskId!);
-                        return ok({ taskId: args.taskId, message: 'deleted' });
+                        return ok({ taskId: args.taskId, message: 'deleted', ...owner });
+                    }
                 }
             } catch (error) {
                 return fail(error);
@@ -526,12 +612,20 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     // picks up work — the failure mode this fixes is exactly
                     // "nobody noticed the task was waiting on a question".
                     let openQuestions: unknown[] = [];
+                    let teammateTasks: number | undefined;
+                    let authorHint: string | undefined;
                     try {
                         const tm = await getTaskMgr(args.projectId);
                         const { openQuestions: open, renderOperatorPrompt } =
                             await import('../../core/tasks/task-questions.js');
-                        const all = await tm.listTasks(false);
-                        tasks = all.map((t) => ({
+                        // Team mode: my tasks are listed, teammates' only counted.
+                        const scoped = await listByAuthor(tm, false);
+                        const listed = scoped.tasks;
+                        if (scoped.team && !scoped.hint) {
+                            teammateTasks = (await tm.listTasks(false)).length - listed.length;
+                        }
+                        authorHint = scoped.hint;
+                        tasks = listed.map((t) => ({
                             id: t.id,
                             title: t.title,
                             status: t.status,
@@ -539,7 +633,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                                 ? { openQuestions: open(t.questions).length }
                                 : {}),
                         }));
-                        openQuestions = all.flatMap((t) =>
+                        openQuestions = listed.flatMap((t) =>
                             open(t.questions).map((q) => ({
                                 taskId: t.id,
                                 id: q.id,
@@ -568,9 +662,17 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     } catch {
                         // no learnings yet
                     }
+                    const hint = [
+                        authorHint,
+                        openQuestions.length > 0 &&
+                            `${openQuestions.length} decision request(s) await the operator. Show them (operatorPrompt) before starting new work; answer with rulebook_task {action:"answer"}.`,
+                    ]
+                        .filter(Boolean)
+                        .join(' ');
                     return ok({
                         plans,
                         tasks,
+                        ...(teammateTasks !== undefined ? { teammateTasks } : {}),
                         learnings,
                         ...(skillCandidates.length > 0
                             ? {
@@ -578,12 +680,8 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                                   skillHint: `${skillCandidates.length} learning(s) captured 2+ times — promote with rulebook_memory {kind:"learning", action:"promote", target:"skill"} and write the SKILL.md as a procedure.`,
                               }
                             : {}),
-                        ...(openQuestions.length > 0
-                            ? {
-                                  openQuestions,
-                                  hint: `${openQuestions.length} decision request(s) await the operator. Show them (operatorPrompt) before starting new work; answer with rulebook_task {action:"answer"}.`,
-                              }
-                            : {}),
+                        ...(openQuestions.length > 0 ? { openQuestions } : {}),
+                        ...(hint ? { hint } : {}),
                     });
                 }
 
