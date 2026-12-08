@@ -71,8 +71,8 @@ is the failure mode this section prevents.
 4. The operator answers with `rulebook_task {action:"answer", taskId,
    questionId, answer}` or `rulebook task answer <id>` (interactive). The task
    returns to `in-progress`; resume the blocked item. Open questions are listed
-   in `rulebook_session start`, `rulebook_task {action:"questions"}`, `STATE.md`
-   and the tasks README — check them before starting new work.
+   in `rulebook_session start`, `rulebook_task {action:"questions"}` and
+   `STATE.md` — check them before starting new work.
 
 ## Recurring requests become skills
 

@@ -153,10 +153,11 @@ you set a handle, the list shows everyone's tasks with a hint to set one.
 
 Your session start and `.rulebook/STATE.md` list your tasks and the
 unassigned legacy ones (the active task is your first in-progress one) and
-only count your teammates'. Each handle
-folder has its own index, `.rulebook/tasks/<handle>/README.md`; the root
-`.rulebook/tasks/README.md` just links them (plus any legacy flat tasks), with
-no counts, so it no longer conflicts when two people change tasks at once.
+only count your teammates'. There is no committed tasks index
+(`.rulebook/tasks/README.md`) any more: it was rewritten on every task change
+and caused merge conflicts. `rulebook update` deletes an old generated one, and
+the managed `.gitignore` block ignores it in case a teammate's older version
+writes it again.
 
 New tasks always go into your own folder, `.rulebook/tasks/<your-handle>/`.
 Everything else (create, validate, update, archive) works as before.

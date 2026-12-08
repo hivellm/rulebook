@@ -490,15 +490,6 @@ export class GitHubTaskBackend implements TaskBackend {
             issue: issue.number,
         };
     }
-
-    /**
-     * No-op: GitHub renders the task list itself, so there is no README index to
-     * regenerate. Present because the file backend has one and callers call it
-     * unconditionally.
-     */
-    async updateReadme(): Promise<void> {
-        return;
-    }
 }
 
 interface GhIssue {

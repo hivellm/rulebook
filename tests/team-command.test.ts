@@ -532,7 +532,7 @@ describe('rulebook team enable', () => {
             team: { enabled: true, minVersion: TEAM_MIN_VERSION },
         });
         expect(config().mode).toBe('full');
-        expect(readFileSync(join(tasksDir, 'README.md'), 'utf-8')).toMatch(/me/);
+        expect(existsSync(join(tasksDir, 'README.md'))).toBe(false);
         expect(text()).toMatch(/ONE commit/);
         expect(text()).toMatch(new RegExp(`rulebook >= ${TEAM_MIN_VERSION.replace(/\./g, '\\.')}`));
         expect(text()).toMatch(/rulebook team whoami --set <handle>/);

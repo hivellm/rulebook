@@ -65,10 +65,20 @@ Off by default — nothing changes until a project runs `rulebook team enable`.
   count teammates' (`teammateTasks`, "Teammates: N"); legacy flat tasks
   nobody owns stay in everyone's view (`unassigned: true` in the MCP list).
   A top-level task folder holding `proposal.md`, `tasks.md` or
-  `.metadata.json` is always a task, never a handle folder. Each handle
-  folder gets its own `tasks/<handle>/README.md`; the root `tasks/README.md` becomes a
-  static list of those indexes and legacy flat tasks, with no counts, so it no
-  longer conflicts between developers. Mode off: output unchanged, byte for byte.
+  `.metadata.json` is always a task, never a handle folder. Mode off: output
+  unchanged, byte for byte.
+
+### Removed
+
+- **The generated `.rulebook/tasks/README.md` index.** It was rewritten and
+  committed on every task change (create, status, ask, answer, archive,
+  delete), so developers working in parallel hit merge conflicts on it, and
+  nothing read it: `rulebook_session start`, `rulebook_task` and `STATE.md`
+  carry the same information. `rulebook update` deletes an existing generated
+  index (only a file with the generated header; a hand-written README stays),
+  and the managed `.gitignore` block now ignores `/.rulebook/tasks/README.md`
+  so an older client cannot commit it again. `TaskBackend.updateReadme()` is
+  gone.
 - `rulebook continue` reads tasks through `TaskManager` (custom `rulebookDir`,
   both layouts, read-only: it never migrates a legacy archive); `task
   blockers` / `task blocked-by` use the configured backend.
