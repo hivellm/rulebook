@@ -126,7 +126,7 @@ Generates `.mcp.json` with `--workspace` flag, pinned to the installed rulebook 
   "mcpServers": {
     "rulebook": {
       "command": "npx",
-      "args": ["-y", "--package=@hivehub/rulebook@7.5.0", "rulebook-mcp", "--workspace"]
+      "args": ["-y", "--package=@hivehub/rulebook@7.6.0", "rulebook-mcp", "--workspace"]
     }
   }
 }

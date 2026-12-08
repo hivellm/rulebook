@@ -14,6 +14,7 @@ build/
 coverage/
 .nyc_output/
 *.lcov
+/tests/.fixtures-run/
 
 # Environment
 .env

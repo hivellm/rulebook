@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { promises as fs } from 'fs';
+import { promises as fs, rmSync, writeFileSync } from 'fs';
 import path from 'path';
 import os from 'os';
+import { fixtureDir, removeFixturesRootIfEmpty } from './helpers/fixtures-run.js';
 
 /**
  * `gh` is mocked at the child_process boundary: the backend's only outside
@@ -214,6 +215,50 @@ describe('GitHubTaskBackend', () => {
         });
     });
 
+    describe('author (team mode)', () => {
+        it('takes the author from the issue author', async () => {
+            ghReplies(JSON.stringify([{ ...OPEN_ISSUE, author: { login: 'jane-doe' } }]));
+            const [task] = await new GitHubTaskBackend().listTasks(false);
+            expect(task.author).toBe('jane-doe');
+            expect(calls()[0][calls()[0].indexOf('--json') + 1]).toContain('author');
+            expect(calls()[0]).not.toContain('--author');
+        });
+
+        it('mine lists with --author @me, a handle with --author <handle>', async () => {
+            ghReplies('[]');
+            await new GitHubTaskBackend().listTasks(false, { mine: true });
+            expect(calls()[0][calls()[0].indexOf('--author') + 1]).toBe('@me');
+
+            execFileMock.mockReset();
+            ghReplies('[]');
+            await new GitHubTaskBackend().listTasks(true, { author: 'ravi' });
+            expect(calls()[0][calls()[0].indexOf('--author') + 1]).toBe('ravi');
+        });
+
+        it('currentAuthor asks gh for the login once (no --repo on gh api)', async () => {
+            ghReplies('jane-doe\n');
+            const backend = new GitHubTaskBackend({ repo: 'acme/widgets' });
+            expect(await backend.currentAuthor()).toBe('jane-doe');
+            expect(await backend.currentAuthor()).toBe('jane-doe');
+            expect(calls()).toEqual([['api', 'user', '--jq', '.login']]);
+        });
+
+        it('isTeamMode reads tasks.team.enabled from the config on every call', () => {
+            const dir = fixtureDir('github-team');
+            try {
+                const configPath = path.join(dir, 'rulebook.json');
+                const backend = new GitHubTaskBackend({ configPath });
+                expect(backend.isTeamMode()).toBe(false);
+                writeFileSync(configPath, JSON.stringify({ tasks: { team: { enabled: true } } }));
+                expect(backend.isTeamMode()).toBe(true);
+                expect(new GitHubTaskBackend().isTeamMode()).toBe(false);
+            } finally {
+                rmSync(dir, { recursive: true, force: true });
+                removeFixturesRootIfEmpty();
+            }
+        });
+    });
+
     describe('status and archive', () => {
         it('swaps the status label instead of accumulating them', async () => {
             ghReplies(JSON.stringify([OPEN_ISSUE]), '');
@@ -342,7 +387,12 @@ describe('resolveTaskBackend', () => {
 
     it('returns the GitHub backend when configured for it', async () => {
         await writeConfig({ tasks: { backend: 'github', repo: 'acme/widgets' } });
-        expect(await resolveTaskBackend(projectRoot)).toBeInstanceOf(GitHubTaskBackend);
+        const backend = await resolveTaskBackend(projectRoot);
+        expect(backend).toBeInstanceOf(GitHubTaskBackend);
+        expect(backend.isTeamMode?.()).toBe(false);
+        // the backend re-reads the config, so enabling team mode needs no restart (F-008)
+        await writeConfig({ tasks: { backend: 'github', team: { enabled: true } } });
+        expect(backend.isTeamMode?.()).toBe(true);
     });
 
     it('falls back to files rather than throwing on a corrupt config', async () => {

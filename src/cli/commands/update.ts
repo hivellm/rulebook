@@ -849,6 +849,20 @@ export async function updateSingleProject(
     // v7 (#19): the tail retro-append was removed — pre-existing tasks defined
     // their own scope; new tasks still get the tail scaffold from createTask().
 
+    // v7.6 team mode (F-018): hint when several people create tasks and the
+    // mode was never decided; offer to move legacy flat tasks when it is on.
+    // Never migrates by surprise, and never fails the update.
+    try {
+        const { teamUpdateStep } = await import('./team.js');
+        await teamUpdateStep(cwd, config.rulebookDir || '.rulebook', { yes: options.yes });
+    } catch (err) {
+        console.log(
+            chalk.yellow(
+                `\n⚠ Team mode check skipped: ${err instanceof Error ? err.message : String(err)}`
+            )
+        );
+    }
+
     console.log(chalk.bold.green('\n✅ Update complete!\n'));
     console.log(chalk.white('Updated components:'));
     console.log(chalk.green('  ✓ AGENTS.md - Merged with latest templates'));

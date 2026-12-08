@@ -5,6 +5,86 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 7.6.0
+
+Team mode: an opt-in layout for projects where several developers share one
+task store (`docs/analysis/teams-mode/`, guide `docs/guides/team-mode.md`).
+Off by default — nothing changes until a project runs `rulebook team enable`.
+
+### Added
+
+- **Team-mode task layout** (`tasks.team.enabled` in `.rulebook/rulebook.json`).
+  Tasks live in `.rulebook/tasks/<handle>/<task-id>/` and record `author` and
+  `createdBy` in `.metadata.json`. Ids stay unique project-wide, handle folders
+  are never read as tasks, and legacy flat tasks keep working. The archive
+  stays flat; the author moves with the task.
+- **Developer identity** (`src/core/tasks/identity.ts`): `RULEBOOK_USER`, then
+  `git config rulebook.user` (local, never committed). Without either, creating
+  a task fails with `author-unknown`, a handle suggested from `user.name`, and
+  the command that fixes it. Reads never spawn git.
+- **`rulebook_task` `author` parameter** (`"me"`, `"all"` or a handle). In team
+  mode `list` shows your tasks with an `author` per task; with no handle set it
+  falls back to everyone's plus a `hint`. `author-unknown` comes back as a
+  structured failure (`error`, `suggested`, `fix`, `message`), and actions on a
+  teammate's task add `owner` to the response (allowed, not blocked). MCP schema
+  6,125 → 6,190 bytes (budget 6,260).
+- **GitHub backend authors**: `author` is the issue author; "my tasks" lists
+  with `gh issue list --author @me`. The backend re-reads `tasks.team.enabled`
+  per call, like the file backend.
+- **`rulebook team enable [--dry-run] [--yes] [--assign <id>=<handle>]`**: the
+  one migration step. Refuses while `.rulebook/tasks/` has uncommitted changes
+  (a dry run only warns), resolves your handle (asks in a terminal, saves it),
+  plans each flat task's author (`--assign`, else the author recorded in its
+  metadata, else the git author who added its `proposal.md` — your handle when
+  that is you — else you), prints the plan, then moves with `git mv` (plain
+  rename outside git), writes `author`, sets `tasks.team = { enabled: true,
+  minVersion: "7.6.0" }` keeping the other `tasks.*` keys, and prints the
+  rollout steps. Any unsafe move (id clash, bad handle) stops the run before
+  anything moves, including a task or folder named like a target handle in
+  another case; rerunning once migrated is a no-op, and enabling again after
+  `disable` returns each task to its recorded author.
+- **`rulebook team disable | whoami [--set <handle>] | status`**: move every task
+  back flat (refused on any id clash, nothing moved) and record
+  `enabled: false`; show or save your handle; show the mode, your handle, tasks
+  per handle, legacy flat tasks and `minVersion` against the running version.
+- **`rulebook task list --all | --author <handle>`** (team mode: your tasks by
+  default, with an Author column; unchanged with the mode off) and
+  **`rulebook task reassign <id> <handle>`** (keeps `createdBy`, appends
+  `{ from, to, at }` to `reassigned`). With the same id in several folders,
+  delete/archive/reassign refuse and list the copies.
+- **`rulebook update` team step**: with the mode never decided and 2+ git
+  authors under `tasks/`, one hint line (one git call, none outside git); with
+  the mode on, lists flat tasks and offers to move them (`--yes` moves them,
+  no terminal only lists; uncommitted changes under `tasks/` stop the move).
+  Never migrates by surprise.
+
+### Changed
+
+- **Team mode views are per developer.** `rulebook_session start` and
+  `STATE.md` show your tasks (active task = your first in-progress one) and only
+  count teammates' (`teammateTasks`, "Teammates: N"); legacy flat tasks
+  nobody owns stay in everyone's view (`unassigned: true` in the MCP list).
+  A top-level task folder holding `proposal.md`, `tasks.md` or
+  `.metadata.json` is always a task, never a handle folder. Each handle
+  folder gets its own `tasks/<handle>/README.md`; the root `tasks/README.md` becomes a
+  static list of those indexes and legacy flat tasks, with no counts, so it no
+  longer conflicts between developers. Mode off: output unchanged, byte for byte.
+- `rulebook continue` reads tasks through `TaskManager` (custom `rulebookDir`,
+  both layouts, read-only: it never migrates a legacy archive); `task
+  blockers` / `task blocked-by` use the configured backend.
+- VS Code extension: reads handle folders and legacy flat tasks, shows the
+  author, and points "Update via AI" at the task's real folder.
+
+### Fixed
+
+- **Path traversal in task ids.** `delete` (MCP and CLI) joined the raw id into
+  a recursive `rmSync`, so `../specs` deleted outside the task store; `create`
+  escaped the same way via `phase1_../../x`. Every id-based path now goes
+  through one resolver that refuses separators, `.`/`..`, a trailing dot or
+  space, NUL and absolute ids (an inner `..`, as in `phase1_v1..2-upgrade`,
+  is still a valid name).
+- `rulebook config --feature <name> --disable` never disabled the feature.
+
 ## [Unreleased] — 7.5.0
 
 Performance release. Measured on 2026-10-14 with several Claude Code and Codex

@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { existsSync } from 'fs';
+import { readFileSync } from 'fs';
 import path from 'path';
 
 export async function overrideShowCommand(): Promise<void> {
@@ -134,7 +134,6 @@ export async function continueCommand(): Promise<void> {
     const { exec } = await import('child_process');
     const { promisify } = await import('util');
     const execAsync = promisify(exec);
-    const fs = await import('fs/promises');
 
     console.log(chalk.bold.blue('\n🔄 Generating session continuity context...\n'));
 
@@ -152,32 +151,39 @@ export async function continueCommand(): Promise<void> {
         sections.push(plansParts.join('\n'));
     }
 
-    const tasksDir = path.join(cwd, '.rulebook', 'tasks');
-    if (existsSync(tasksDir)) {
-        const taskSummaries: string[] = [];
-        try {
-            const entries = await fs.readdir(tasksDir, { withFileTypes: true });
-            for (const entry of entries) {
-                if (!entry.isDirectory() || entry.name === 'archive') continue;
-                const tasksPath = path.join(tasksDir, entry.name, 'tasks.md');
-                if (!existsSync(tasksPath)) continue;
-                const content = await fs.readFile(tasksPath, 'utf-8');
-                const pending = content
-                    .split('\n')
-                    .filter((l) => l.match(/^- \[ \]/))
-                    .map((l) => l.replace(/^- \[ \]\s*/, '').trim())
-                    .slice(0, 3);
-                if (pending.length > 0) {
-                    taskSummaries.push(`**${entry.name}** (${pending.length}+ pending):`);
-                    pending.forEach((p) => taskSummaries.push(`  - ${p}`));
-                }
+    // Through TaskManager so a custom rulebookDir and the team layout
+    // (tasks/<handle>/<id>/) are read like everywhere else (F-007), with its
+    // read-only path: continue never migrates or writes anything (nor does
+    // reading rulebookDir, which skips ConfigManager's migrations).
+    let rulebookDir = '.rulebook';
+    try {
+        const config: unknown = JSON.parse(
+            readFileSync(path.join(cwd, '.rulebook', 'rulebook.json'), 'utf-8')
+        );
+        const dir = (config as { rulebookDir?: unknown } | null)?.rulebookDir;
+        if (typeof dir === 'string' && dir) rulebookDir = dir;
+    } catch {
+        // no config, or unreadable: the default folder
+    }
+    const taskSummaries: string[] = [];
+    try {
+        const { TaskManager } = await import('../../core/tasks/task-manager.js');
+        for (const task of await new TaskManager(cwd, rulebookDir).readActiveTasks()) {
+            const pending = (task.tasks ?? '')
+                .split('\n')
+                .filter((l) => l.match(/^- \[ \]/))
+                .map((l) => l.replace(/^- \[ \]\s*/, '').trim())
+                .slice(0, 3);
+            if (pending.length > 0) {
+                taskSummaries.push(`**${task.id}** (${pending.length}+ pending):`);
+                pending.forEach((p) => taskSummaries.push(`  - ${p}`));
             }
-        } catch {
-            // ignore
         }
-        if (taskSummaries.length > 0) {
-            sections.push('## Pending Tasks\n' + taskSummaries.join('\n'));
-        }
+    } catch {
+        // ignore
+    }
+    if (taskSummaries.length > 0) {
+        sections.push('## Pending Tasks\n' + taskSummaries.join('\n'));
     }
 
     try {

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { relative, sep } from 'path';
 import { RulebookClient } from '../services/rulebook-client';
 
 export class DashboardProvider implements vscode.WebviewViewProvider {
@@ -68,13 +69,19 @@ export class DashboardProvider implements vscode.WebviewViewProvider {
         }
         case 'updateTask': {
           const taskId = message.taskId;
+          // Team mode keeps tasks under .rulebook/tasks/<handle>/<id>/: use the
+          // folder the task was found in, relative to where the terminal runs.
+          const found = this.client.findTask(taskId);
+          const taskDir = found
+            ? relative(this.workspaceRoot, found.dir).split(sep).join('/')
+            : `.rulebook/tasks/${taskId}`;
           const terminal = vscode.window.createTerminal({
             name: `Rulebook: Update ${taskId}`,
             cwd: this.workspaceRoot,
           });
           terminal.show();
           terminal.sendText(
-            `claude "Read the task at .rulebook/tasks/${taskId}/tasks.md. Review the current codebase state and update the tasks.md checklist to reflect what has actually been completed, what is in progress, and what remains. Mark completed items with [x], in-progress with [/], and pending with [ ]. Be thorough."`
+            `claude "Read the task at ${taskDir}/tasks.md. Review the current codebase state and update the tasks.md checklist to reflect what has actually been completed, what is in progress, and what remains. Mark completed items with [x], in-progress with [/], and pending with [ ]. Be thorough."`
           );
           break;
         }

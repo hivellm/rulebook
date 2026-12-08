@@ -16,7 +16,8 @@ session overhead (was ~15k in v6, −77%), 6 consolidated MCP tools, one
 path-only guard hook, zero permission prompts for routine work, and (v7.5) a
 main session that does small work itself and delegates the rest to model-routed
 subagents, with the TypeSafe (Jev) entry gate on demand (its per-prompt hook is
-opt-in).
+opt-in). v7.6 adds an opt-in [team mode](#team-mode-several-developers-one-task-store-v76)
+that keeps each developer's tasks apart in a shared repo.
 Measured, budgeted in CI, and documented in
 [`docs/analysis/v7-performance/`](docs/analysis/v7-performance/README.md).
 Upgrading from v6? See the
@@ -171,6 +172,37 @@ specs under `.rulebook/specs/` stay on disk either way.
 
 Requires `gh` on PATH and authenticated (`gh auth login`); rulebook says so
 plainly rather than failing obscurely if it is missing.
+
+#### Team mode: several developers, one task store (v7.6)
+
+When several people (and their agents) share a repo, a flat
+`.rulebook/tasks/` mixes everyone's work. Team mode is opt-in and off by
+default; one command turns it on and migrates the existing tasks:
+
+```bash
+rulebook team enable --dry-run   # Show the plan: each task → the developer who created it (from git)
+rulebook team enable             # Move the tasks, record each author, switch the mode on
+rulebook team whoami --set jane  # Once per clone: your handle (stored in local git config, never committed)
+rulebook task list               # Your tasks; --all or --author <handle> for the rest of the team
+```
+
+- Each task lives in `.rulebook/tasks/<handle>/<task-id>/` and records its
+  `author`. Task ids stay unique across the project, and the archive stays flat.
+- Your handle comes from `RULEBOOK_USER` or `git config rulebook.user`. When
+  neither is set, the agent gets an `author-unknown` answer with a suggested
+  handle, asks you which one to use, and saves it, so it asks only once per clone.
+- `list`, `session start` and `.rulebook/STATE.md` show your tasks (plus
+  legacy tasks nobody owns yet). Working on
+  a teammate's task is allowed, and `rulebook task reassign <id> <handle>`
+  hands one over.
+- `rulebook update` never migrates on its own. It suggests team mode when
+  several people create tasks, and offers to move tasks created flat by an
+  older client.
+- Everyone on the project needs rulebook ≥ 7.6 before the migration commit
+  lands. Older versions read the developer folders as tasks.
+
+Not related to Claude Code *Agent Teams*: this is about people. See the
+[team mode guide](docs/guides/team-mode.md).
 
 ### Knowledge, decisions & learnings
 
@@ -415,11 +447,18 @@ rulebook gate --check            # Key found? One cheap live call (--strict exit
 
 # Tasks
 rulebook task create <task-id> --why .. --what .. --item ..   # Create a complete task (or --from <file.json>)
-rulebook task list               # List active tasks
+rulebook task list               # List active tasks (team mode: yours; --all / --author <handle>)
 rulebook task archive <task-id>  # Archive a completed task
+rulebook task reassign <task-id> <handle>   # Team mode: hand a task to a teammate
 rulebook task ask <task-id> -q "<question>" -o "<A — trade-off>" -r "<A>"   # File a decision request (task → blocked)
 rulebook task questions          # Open decision requests awaiting the operator
 rulebook task answer <task-id>   # Answer one (interactive form; or pass <question-id> <answer>)
+
+# Team mode (opt-in, v7.6)
+rulebook team enable [--dry-run] [--yes] [--assign <id>=<handle>]   # Switch on + migrate existing tasks
+rulebook team disable [--dry-run] [--yes]   # Move tasks back to the flat layout
+rulebook team whoami [--set <handle>]   # Show or set your handle (local git config)
+rulebook team status             # Mode, your handle, tasks per developer
 
 # Knowledge / decisions / learnings
 rulebook knowledge list
@@ -451,9 +490,10 @@ All config lives in `.rulebook/rulebook.json`:
 
 ```json
 {
-  "version": "6.0.0",
+  "version": "7.6.0",
   "mode": "full",
   "orchestration": "judgment",
+  "tasks": { "backend": "files", "team": { "enabled": false } },
   "features": {
     "gitHooks": true,
     "templates": true,
@@ -496,6 +536,7 @@ Full documentation in [`/docs`](docs/):
 - [Usage Examples](docs/usage-examples.md) — end-to-end flows for every workflow
 - [Getting Started](docs/guides/GETTING_STARTED.md)
 - [Best Practices](docs/guides/BEST_PRACTICES.md)
+- [Team Mode](docs/guides/team-mode.md) — per-developer tasks when several people share a repo (7.6+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.
 

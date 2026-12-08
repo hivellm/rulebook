@@ -19,7 +19,11 @@ export interface TaskBackend {
 
     /** v7.5: a task is created with its content — there is no empty scaffold. */
     createTask(taskId: string, content: TaskContent): Promise<void>;
-    listTasks(includeArchived?: boolean): Promise<RulebookTask[]>;
+    /**
+     * `filter` narrows the list to one author (team mode). `{ mine: true }`
+     * throws `AuthorUnknownError` when the current developer has no handle.
+     */
+    listTasks(includeArchived?: boolean, filter?: TaskAuthorFilter): Promise<RulebookTask[]>;
     loadTask(taskId: string, archived?: boolean): Promise<RulebookTask | null>;
     showTask(taskId: string): Promise<RulebookTask | null>;
     validateTask(taskId: string): Promise<TaskValidationResult>;
@@ -37,7 +41,15 @@ export interface TaskBackend {
     askQuestion(taskId: string, input: AskQuestionInput): Promise<TaskQuestion>;
     answerQuestion(taskId: string, questionId: string, answer: string): Promise<TaskQuestion>;
     listOpenQuestions(): Promise<Array<{ taskId: string; question: TaskQuestion }>>;
+
+    /** Team mode (`tasks.team.enabled`), read on every call. Absent means off. */
+    isTeamMode?(): boolean;
+    /** The current developer's handle (file) or login (GitHub); null when unknown. Never throws. */
+    currentAuthor?(): Promise<string | null>;
 }
+
+/** Narrow a task list to one author: the current developer, or a named handle. */
+export type TaskAuthorFilter = { mine: true } | { author: string };
 
 export type TaskBackendKind = 'files' | 'github';
 
@@ -46,6 +58,8 @@ export interface GitHubBackendOptions {
     repo?: string;
     /** Label marking rulebook-owned issues. */
     label?: string;
+    /** `<rulebookDir>/rulebook.json`, re-read per call for `tasks.team.enabled`. */
+    configPath?: string;
 }
 
 export const DEFAULT_TASK_LABEL = 'rulebook-task';

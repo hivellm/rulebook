@@ -11,13 +11,19 @@ import {
 } from 'fs';
 import { readdir, readFile } from 'fs/promises';
 import { promisify } from 'util';
-import { join } from 'path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import {
     fileExists,
     readFile as readFileUtil,
     writeFile as writeFileUtil,
 } from '../../utils/file-system.js';
-import type { TaskBackend } from './task-backend.js';
+import type { TaskAuthorFilter, TaskBackend } from './task-backend.js';
+import {
+    AuthorUnknownError,
+    resolveIdentity,
+    validateHandle,
+    type IdentityDeps,
+} from './identity.js';
 import {
     applyAnswer,
     assertBlockable,
@@ -36,12 +42,68 @@ const TASKS_DIR = 'tasks';
 const ARCHIVE_DIR = 'archive';
 const SPECS_DIR = 'specs';
 const README_FILE = 'README.md';
+const CONFIG_FILE = 'rulebook.json';
+const METADATA_FILE = '.metadata.json';
 
 /**
  * Regex for phase-based task naming: phase<number>[subletter]_<version>-<description>
  * Examples: phase0_3.1.0-volumetric-clouds, phase3a_3.24.0-lens-flare
  */
 const PHASE_PREFIX_REGEX = /^phase\d+[a-z]?_/;
+
+/** True when raw `rulebook.json` content turns team mode on (`tasks.team.enabled === true`). */
+export function teamEnabledIn(raw: string): boolean {
+    try {
+        const config = JSON.parse(raw) as { tasks?: { team?: { enabled?: unknown } } } | null;
+        return config?.tasks?.team?.enabled === true;
+    } catch {
+        return false;
+    }
+}
+
+/** A top-level folder of `tasks/` holding one of these is a task, never a handle folder. */
+const TASK_MARKERS = ['proposal.md', 'tasks.md', METADATA_FILE];
+
+/**
+ * Team mode: what the top-level folder `name` of `tasksPath` is. A
+ * phase-prefixed name, or a folder holding a task file (`proposal.md`,
+ * `tasks.md`, `.metadata.json` — e.g. a pre-prefix task merged in later), is a
+ * legacy flat task; otherwise a valid handle is a handle folder whose children
+ * are tasks (never a task itself, F-003); anything else (`archive`, dot-dirs,
+ * names that are not a valid handle) is skipped.
+ */
+function classifyTopLevel(tasksPath: string, name: string): 'legacy' | 'handle' | null {
+    if (name === ARCHIVE_DIR || name.startsWith('.')) return null;
+    if (PHASE_PREFIX_REGEX.test(name)) return 'legacy';
+    if (TASK_MARKERS.some((marker) => existsSync(join(tasksPath, name, marker)))) return 'legacy';
+    return validateHandle(name).valid ? 'handle' : null;
+}
+
+function isDirectory(path: string): boolean {
+    try {
+        return statSync(path).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * `moveTask` moved the folder but could not write its `.metadata.json`: the
+ * task is at `target` (and counts as moved); only the metadata update is lost.
+ */
+export class TaskMetadataWriteError extends Error {
+    readonly target: string;
+
+    constructor(taskId: string, target: string, cause: unknown) {
+        super(
+            `Task ${taskId} moved to ${target}, but its ${METADATA_FILE} could not be written: ${
+                cause instanceof Error ? cause.message : String(cause)
+            }`
+        );
+        this.name = 'TaskMetadataWriteError';
+        this.target = target;
+    }
+}
 
 export interface RulebookTask {
     id: string;
@@ -56,6 +118,8 @@ export interface RulebookTask {
     archivedAt?: string;
     /** v7.2: decision requests filed against this task (open + answered). */
     questions?: TaskQuestion[];
+    /** Team mode: handle of the task's author (metadata, else its handle folder). */
+    author?: string;
 }
 
 export interface TaskValidationResult {
@@ -306,14 +370,297 @@ export function validateLoadedTask(
 }
 
 export class TaskManager implements TaskBackend {
+    private projectRoot: string;
     private rulebookPath: string;
     private tasksPath: string;
     private archivePath: string;
+    private identityDeps: IdentityDeps;
 
-    constructor(projectRoot: string, rulebookDir: string = '.rulebook') {
+    /**
+     * @param identityDeps team mode only: overrides for identity resolution
+     *   (environment, git runner), used by tests.
+     */
+    constructor(
+        projectRoot: string,
+        rulebookDir: string = '.rulebook',
+        identityDeps: IdentityDeps = {}
+    ) {
+        this.projectRoot = projectRoot;
         this.rulebookPath = join(projectRoot, rulebookDir);
         this.tasksPath = join(this.rulebookPath, TASKS_DIR);
         this.archivePath = join(this.rulebookPath, ARCHIVE_DIR);
+        this.identityDeps = identityDeps;
+    }
+
+    /**
+     * Team mode is on iff `<rulebookDir>/rulebook.json` has
+     * `tasks.team.enabled === true`. Read on every call (no caching), so
+     * enabling it mid-session takes effect at once; a missing or unreadable
+     * config means off.
+     */
+    isTeamMode(): boolean {
+        try {
+            return teamEnabledIn(readFileSync(join(this.rulebookPath, CONFIG_FILE), 'utf-8'));
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Handle folders under `tasks/`, sorted: top-level folders whose name is a
+     * valid handle (so never a phase-prefixed legacy task, `archive` or a
+     * dot-dir). Reads the folder whatever the mode.
+     */
+    listHandles(): string[] {
+        if (!existsSync(this.tasksPath)) return [];
+        return readdirSync(this.tasksPath, { withFileTypes: true })
+            .filter((e) => e.isDirectory() && classifyTopLevel(this.tasksPath, e.name) === 'handle')
+            .map((e) => e.name)
+            .sort();
+    }
+
+    /**
+     * Locate an active task's folder. Mode off: `tasks/<id>` when it exists.
+     * Team mode: my handle folder, then other handle folders, then the legacy
+     * flat `tasks/<id>`; a handle folder itself is never returned. Never needs
+     * an identity: ids are unique project-wide, so identity is resolved only to
+     * break a tie when the same id exists in several places. Throws only for an
+     * unsafe id (F-023); null when the task does not exist.
+     */
+    findTaskDir(taskId: string): string | null {
+        return this.searchTaskDir(taskId, this.isTeamMode());
+    }
+
+    /**
+     * Move an active task to `tasks/<targetHandle>/<id>/`, or back to the
+     * legacy flat `tasks/<id>/` when `targetHandle` is null. Works in either
+     * mode (team enable/disable move tasks around the switch). Sets metadata
+     * `author` to `targetHandle` (a move to flat keeps the recorded author),
+     * sets `createdBy` when absent (the previous author, else `targetHandle`),
+     * and a move between two handle folders (reassign) appends
+     * `{ from, to, at }` to `reassigned`; every other metadata field (status,
+     * questions, blockedBy...) is kept. Refuses when the target exists or the
+     * id exists in more than one folder. Does not regenerate README/STATE — the
+     * caller does that once after its moves (`refreshIndexes`). `rename` does
+     * the folder move (default `renameSync`; `rulebook team enable` passes a
+     * `git mv`). Returns the new folder. Throws TaskMetadataWriteError when the
+     * folder moved but its metadata could not be written.
+     */
+    async moveTask(
+        taskId: string,
+        targetHandle: string | null,
+        rename: (from: string, to: string) => void = renameSync
+    ): Promise<string> {
+        // Mode off, a flat folder without a phase prefix (pre-prefix task) is
+        // still a task and must be movable before team mode reads it as a handle.
+        const matches = this.taskDirMatches(taskId);
+        this.refuseCopies(taskId, matches);
+        const source =
+            matches[0]?.dir ?? (this.isTeamMode() ? null : this.searchTaskDir(taskId, false));
+        if (!source) {
+            throw new Error(`Task ${taskId} not found`);
+        }
+        if (targetHandle === null && !PHASE_PREFIX_REGEX.test(taskId)) {
+            throw new Error(
+                `Task ${taskId} has no phase prefix, so a flat tasks/${taskId} would read as a handle folder`
+            );
+        }
+        const target =
+            targetHandle === null
+                ? this.resolveTaskDir(taskId)
+                : this.resolveTaskDir(taskId, this.handleDir(targetHandle));
+        if (resolve(source) === resolve(target)) {
+            return target;
+        }
+        if (existsSync(target)) {
+            throw new Error(
+                `Cannot move task ${taskId}: ${relative(this.rulebookPath, target)} already exists`
+            );
+        }
+
+        // Read the metadata before moving, so a corrupt file stops the move.
+        let metadata: Record<string, unknown> | null = null;
+        if (targetHandle !== null) {
+            const metadataPath = join(source, METADATA_FILE);
+            if (existsSync(metadataPath)) {
+                const parsed: unknown = JSON.parse(readFileSync(metadataPath, 'utf-8'));
+                if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+                    throw new Error(`Task ${taskId}: ${METADATA_FILE} is not a JSON object`);
+                }
+                metadata = parsed as Record<string, unknown>;
+            } else {
+                const task = await this.loadTaskFrom(source, taskId, false, null);
+                metadata = {
+                    status: task.status,
+                    createdAt: task.createdAt,
+                    updatedAt: task.updatedAt,
+                };
+            }
+        }
+
+        let next: Record<string, unknown> | null = null;
+        if (metadata) {
+            const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+            const previous = text(metadata.author);
+            next = {
+                ...metadata,
+                author: targetHandle,
+                createdBy: text(metadata.createdBy) ?? previous ?? targetHandle,
+            };
+            const fromHandle = this.handleOf(source);
+            if (fromHandle !== null && fromHandle !== targetHandle) {
+                const history = Array.isArray(metadata.reassigned) ? metadata.reassigned : [];
+                next.reassigned = [
+                    ...history,
+                    {
+                        from: previous ?? fromHandle,
+                        to: targetHandle,
+                        at: new Date().toISOString(),
+                    },
+                ];
+            }
+        }
+
+        mkdirSync(dirname(target), { recursive: true });
+        rename(source, target);
+        if (next) {
+            try {
+                await writeFileUtil(join(target, METADATA_FILE), JSON.stringify(next, null, 2));
+            } catch (err) {
+                throw new TaskMetadataWriteError(taskId, target, err);
+            }
+        }
+        return target;
+    }
+
+    /** `tasks/<handle>`, after validating the handle as a folder name. */
+    private handleDir(handle: string): string {
+        const check = validateHandle(handle);
+        if (!check.valid) {
+            throw new Error(check.error);
+        }
+        return this.resolveTaskDir(handle);
+    }
+
+    /** Handle folder an active task folder sits in; null for a legacy flat task. */
+    private handleOf(taskDir: string): string | null {
+        const parent = dirname(taskDir);
+        return resolve(parent) === resolve(this.tasksPath) ? null : basename(parent);
+    }
+
+    /**
+     * Every active task folder in the team layout: legacy flat tasks and the
+     * children of each handle folder (dot-dirs and files skipped).
+     */
+    private nestedTaskEntries(): Array<{ id: string; dir: string; handle: string | null }> {
+        if (!existsSync(this.tasksPath)) return [];
+        const out: Array<{ id: string; dir: string; handle: string | null }> = [];
+        for (const entry of readdirSync(this.tasksPath, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const kind = classifyTopLevel(this.tasksPath, entry.name);
+            if (kind === 'legacy') {
+                out.push({ id: entry.name, dir: join(this.tasksPath, entry.name), handle: null });
+            } else if (kind === 'handle') {
+                const handleDir = join(this.tasksPath, entry.name);
+                for (const child of readdirSync(handleDir, { withFileTypes: true })) {
+                    if (child.isDirectory() && !child.name.startsWith('.')) {
+                        out.push({
+                            id: child.name,
+                            dir: join(handleDir, child.name),
+                            handle: entry.name,
+                        });
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** findTaskDir with the layout chosen by the caller (`nested` = team layout). */
+    private searchTaskDir(taskId: string, nested: boolean): string | null {
+        if (!nested) {
+            const flat = this.resolveTaskDir(taskId);
+            return existsSync(flat) ? flat : null;
+        }
+        return this.taskDirMatches(taskId)[0]?.dir ?? null;
+    }
+
+    /**
+     * Every folder holding active task `taskId` in the team layout, in a fixed
+     * order: my handle folder first, then the other handle folders by name,
+     * then the legacy flat folder. Several entries mean the same id exists in
+     * several places (e.g. after a merge); identity is resolved only then.
+     */
+    private taskDirMatches(taskId: string): Array<{ dir: string; handle: string | null }> {
+        const flat = this.resolveTaskDir(taskId);
+        if (taskId.startsWith('.')) return [];
+
+        const matches: Array<{ dir: string; handle: string | null }> = [];
+        for (const handle of this.listHandles()) {
+            const dir = this.resolveTaskDir(taskId, join(this.tasksPath, handle));
+            if (isDirectory(dir)) matches.push({ dir, handle });
+        }
+        if (classifyTopLevel(this.tasksPath, taskId) === 'legacy' && isDirectory(flat)) {
+            matches.push({ dir: flat, handle: null });
+        }
+        if (matches.length <= 1) return matches;
+        const mine = this.ownHandleForReads();
+        const own = matches.filter((m) => mine !== null && m.handle === mine);
+        return [...own, ...matches.filter((m) => !own.includes(m))];
+    }
+
+    /**
+     * Refuse a destructive operation (delete, archive, move, reassign) on an id
+     * that exists in more than one folder: picking one silently could destroy
+     * the wrong copy. The error lists every copy.
+     */
+    private refuseCopies(taskId: string, matches: Array<{ dir: string }>): void {
+        if (matches.length <= 1) return;
+        const where = matches
+            .map((m) => relative(this.rulebookPath, m.dir).split(sep).join('/'))
+            .sort()
+            .join(', ');
+        throw new Error(
+            `Task ${taskId} exists in ${matches.length} folders (${where}); keep one copy (remove or rename the others by hand), then retry`
+        );
+    }
+
+    /**
+     * The one folder of a task a destructive operation may touch: throws when
+     * the task does not exist or (team mode) exists in several folders.
+     */
+    private requireSoleTaskDir(taskId: string): string {
+        if (!this.isTeamMode()) return this.requireTaskDir(taskId);
+        const matches = this.taskDirMatches(taskId);
+        this.refuseCopies(taskId, matches);
+        if (matches.length === 0) {
+            throw new Error(`Task ${taskId} not found`);
+        }
+        return matches[0].dir;
+    }
+
+    /** My handle for a read: never throws, null when unknown or misconfigured. */
+    private ownHandleForReads(): string | null {
+        try {
+            return resolveIdentity(this.projectRoot, this.identityDeps).handle;
+        } catch {
+            return null;
+        }
+    }
+
+    /** The current developer's handle; null when unknown or misconfigured. */
+    async currentAuthor(): Promise<string | null> {
+        return this.ownHandleForReads();
+    }
+
+    /** The author a list filter selects; `mine` with no handle throws AuthorUnknownError. */
+    private filterAuthor(filter: TaskAuthorFilter): string {
+        if ('author' in filter) return filter.author;
+        const identity = resolveIdentity(this.projectRoot, this.identityDeps);
+        if (identity.handle === null) {
+            throw new AuthorUnknownError(identity.suggested);
+        }
+        return identity.handle;
     }
 
     /**
@@ -333,11 +680,51 @@ export class TaskManager implements TaskBackend {
         await this.migrateArchive();
     }
 
+    /** findTaskDir for an operation on a task that must exist. */
+    private requireTaskDir(taskId: string): string {
+        const taskPath = this.findTaskDir(taskId);
+        if (!taskPath) {
+            throw new Error(`Task ${taskId} not found`);
+        }
+        return taskPath;
+    }
+
     /**
-     * Get the path to a task directory
+     * Get the path to a task directory: where the task is (findTaskDir), else
+     * where a flat task with this id would live.
      */
     getTaskPath(taskId: string): string {
-        return join(this.tasksPath, taskId);
+        return this.findTaskDir(taskId) ?? this.resolveTaskDir(taskId);
+    }
+
+    /**
+     * Resolve a task id to its folder under `base` (the active store by
+     * default). Every id-based path goes through here (F-023): the id must be
+     * a single folder name, and the result must stay strictly inside `base`,
+     * so an id such as `../specs` can never reach outside the task store.
+     * Checks path safety only — the phase prefix is validateTaskId's job, so
+     * legacy archived ids still resolve. An inner `..` (`phase1_v1..2-upgrade`)
+     * is a plain name; `.`, `..` and a trailing dot or space (Windows drops
+     * them, so the folder would be another one) are refused.
+     */
+    private resolveTaskDir(taskId: string, base: string = this.tasksPath): string {
+        if (
+            !taskId ||
+            taskId === '.' ||
+            taskId === '..' ||
+            /[/\\\0]/.test(taskId) ||
+            /[. ]$/.test(taskId) ||
+            isAbsolute(taskId)
+        ) {
+            throw new Error(
+                `Task ID "${taskId}" must be a single folder name (no "/", "\\", NUL, absolute path, "." or "..", or trailing dot or space)`
+            );
+        }
+        const rel = relative(resolve(base), resolve(base, taskId));
+        if (!rel || rel.split(sep)[0] === '..' || isAbsolute(rel)) {
+            throw new Error(`Task ID "${taskId}" resolves outside the task store`);
+        }
+        return join(base, taskId);
     }
 
     /**
@@ -376,8 +763,25 @@ export class TaskManager implements TaskBackend {
             throw new Error(nameValidation.error);
         }
 
-        const taskPath = join(this.tasksPath, taskId);
-        if (existsSync(taskPath)) {
+        let taskPath = this.resolveTaskDir(taskId);
+        let author: string | null = null;
+        if (this.isTeamMode()) {
+            // Ids stay unique project-wide (F-006), case-insensitively because
+            // Windows and macOS file systems are.
+            const lower = taskId.toLowerCase();
+            const clash = this.nestedTaskEntries().find((e) => e.id.toLowerCase() === lower);
+            if (clash) {
+                throw new Error(
+                    `Task ${taskId} already exists (${clash.handle ? `owned by ${clash.handle}` : 'legacy flat task'}: ${clash.id})`
+                );
+            }
+            const identity = resolveIdentity(this.projectRoot, this.identityDeps);
+            if (identity.handle === null) {
+                throw new AuthorUnknownError(identity.suggested);
+            }
+            author = identity.handle;
+            taskPath = this.resolveTaskDir(taskId, this.handleDir(author));
+        } else if (existsSync(taskPath)) {
             throw new Error(`Task ${taskId} already exists`);
         }
 
@@ -392,13 +796,18 @@ export class TaskManager implements TaskBackend {
         // closed unless docs are updated, tests are written, and tests pass.
         const tasks = renderTasks(content.items);
         const now = new Date().toISOString();
-        const metadata = { status: 'pending' as const, createdAt: now, updatedAt: now };
+        const metadata = {
+            status: 'pending' as const,
+            createdAt: now,
+            updatedAt: now,
+            ...(author ? { author, createdBy: author } : {}),
+        };
 
         // The temp dir sits beside tasks/ (same volume, so the rename is atomic)
         // rather than inside it, so listTasks() never sees a half-written task.
-        const tempPath = join(
-            this.rulebookPath,
-            `.creating-${taskId}-${process.pid}-${Date.now()}`
+        const tempPath = this.resolveTaskDir(
+            `.creating-${taskId}-${process.pid}-${Date.now()}`,
+            this.rulebookPath
         );
         try {
             mkdirSync(join(tempPath, SPECS_DIR), { recursive: true });
@@ -416,6 +825,7 @@ export class TaskManager implements TaskBackend {
             if (!check.valid) {
                 throw new Error(`Task ${taskId} not created: ${check.errors.join('; ')}`);
             }
+            if (author) mkdirSync(dirname(taskPath), { recursive: true });
             renameSync(tempPath, taskPath);
         } catch (err) {
             rmSync(tempPath, { recursive: true, force: true });
@@ -432,8 +842,48 @@ export class TaskManager implements TaskBackend {
      * Groups tasks by phase and shows status, description, and progress.
      */
     async updateReadme(): Promise<void> {
-        const tasks = await this.listTasks(false);
+        if (!this.isTeamMode()) {
+            const tasks = await this.listTasks(false);
+            await writeFileUtil(join(this.tasksPath, README_FILE), this.renderIndex(tasks));
+            return;
+        }
 
+        // Team mode (F-004): each handle folder gets the index of its own
+        // tasks; the root README only links them, with no counts or status,
+        // so concurrent edits by different developers do not conflict there.
+        const byHandle = new Map<string, RulebookTask[]>(this.listHandles().map((h) => [h, []]));
+        const legacy: string[] = [];
+        for (const entry of this.nestedTaskEntries()) {
+            if (entry.handle === null) {
+                legacy.push(entry.id);
+                continue;
+            }
+            byHandle
+                .get(entry.handle)
+                ?.push(await this.loadTaskFrom(entry.dir, entry.id, false, entry.handle));
+        }
+        for (const [handle, tasks] of byHandle) {
+            await writeFileUtil(
+                join(this.tasksPath, handle, README_FILE),
+                this.renderIndex(tasks, `Tasks Index: ${handle}`)
+            );
+        }
+
+        let root = `# Tasks Index\n\n`;
+        root += `> Auto-generated by rulebook. Do not edit manually.\n\n`;
+        root += `Team mode: each developer's tasks are indexed in their own folder.\n\n`;
+        root += `## By author\n\n`;
+        if (byHandle.size === 0) root += '_No handle folders yet._\n';
+        for (const handle of byHandle.keys()) root += `- [${handle}](${handle}/${README_FILE})\n`;
+        if (legacy.length > 0) {
+            root += `\n## Legacy flat tasks\n\n`;
+            for (const id of legacy.sort()) root += `- [${id}](${id}/)\n`;
+        }
+        await writeFileUtil(join(this.tasksPath, README_FILE), root);
+    }
+
+    /** The phase-grouped index (status, progress, open questions) of `tasks`. */
+    private renderIndex(tasks: RulebookTask[], title: string = 'Tasks Index'): string {
         // Sort tasks by phase, then by subletter, then alphabetically
         tasks.sort((a, b) => {
             const phaseA = this.extractPhase(a.id);
@@ -474,7 +924,7 @@ export class TaskManager implements TaskBackend {
             }
         };
 
-        let readme = `# Tasks Index\n\n`;
+        let readme = `# ${title}\n\n`;
         readme += `> Auto-generated by rulebook. Do not edit manually.\n\n`;
 
         const totalTasks = tasks.length;
@@ -509,7 +959,7 @@ export class TaskManager implements TaskBackend {
             readme += `\n`;
         }
 
-        await writeFileUtil(join(this.tasksPath, README_FILE), readme);
+        return readme;
     }
 
     /**
@@ -550,16 +1000,43 @@ export class TaskManager implements TaskBackend {
     }
 
     /**
-     * List all tasks
+     * List all tasks, or one author's (`filter`): `{ mine: true }` throws
+     * AuthorUnknownError when no handle resolves, and also lists active tasks
+     * nobody owns (legacy flat tasks without an author: unassigned work).
      */
-    async listTasks(includeArchived: boolean = false): Promise<RulebookTask[]> {
+    async listTasks(
+        includeArchived: boolean = false,
+        filter?: TaskAuthorFilter
+    ): Promise<RulebookTask[]> {
+        const author = filter ? this.filterAuthor(filter) : null;
+        if (author !== null) {
+            const mine = filter !== undefined && 'mine' in filter;
+            const all = await this.listTasks(includeArchived);
+            return all.filter((t) => t.author === author || (mine && !t.author && !t.archivedAt));
+        }
         // Reading never creates tasks/ or archive/; a legacy archive still migrates.
         await this.migrateArchive();
+        return this.collectTasks(includeArchived);
+    }
 
+    /**
+     * Active tasks, strictly read-only: unlike listTasks it never migrates a
+     * legacy `tasks/archive` (for readers such as `rulebook continue`).
+     */
+    async readActiveTasks(): Promise<RulebookTask[]> {
+        return this.collectTasks(false);
+    }
+
+    /** Active (and, when asked, archived) tasks as they are on disk; writes nothing. */
+    private async collectTasks(includeArchived: boolean): Promise<RulebookTask[]> {
         const tasks: RulebookTask[] = [];
 
         // List active tasks
-        if (existsSync(this.tasksPath)) {
+        if (this.isTeamMode()) {
+            for (const entry of this.nestedTaskEntries()) {
+                tasks.push(await this.loadTaskFrom(entry.dir, entry.id, false, entry.handle));
+            }
+        } else if (existsSync(this.tasksPath)) {
             const entries = readdirSync(this.tasksPath, { withFileTypes: true });
             for (const entry of entries) {
                 if (entry.isDirectory() && entry.name !== ARCHIVE_DIR) {
@@ -598,13 +1075,32 @@ export class TaskManager implements TaskBackend {
      * Load a task by ID
      */
     async loadTask(taskId: string, archived: boolean = false): Promise<RulebookTask | null> {
-        const basePath = archived ? this.archivePath : this.tasksPath;
-        const taskPath = join(basePath, taskId);
+        const taskPath = archived
+            ? this.resolveTaskDir(taskId, this.archivePath)
+            : this.findTaskDir(taskId);
 
-        if (!existsSync(taskPath)) {
+        if (!taskPath || !existsSync(taskPath)) {
             return null;
         }
+        return this.loadTaskFrom(
+            taskPath,
+            taskId,
+            archived,
+            archived ? null : this.handleOf(taskPath)
+        );
+    }
 
+    /**
+     * Read a task from a folder already resolved and known to exist. `handle`
+     * is the handle folder it sits in (author fallback when the metadata has
+     * none); null for legacy flat and archived tasks.
+     */
+    private async loadTaskFrom(
+        taskPath: string,
+        taskId: string,
+        archived: boolean,
+        handle: string | null
+    ): Promise<RulebookTask> {
         const proposalPath = join(taskPath, 'proposal.md');
         const tasksPath = join(taskPath, 'tasks.md');
         const designPath = join(taskPath, 'design.md');
@@ -638,10 +1134,14 @@ export class TaskManager implements TaskBackend {
                 if (metadata.updatedAt) task.updatedAt = metadata.updatedAt;
                 const questions = parseQuestions(metadata.questions);
                 if (questions.length > 0) task.questions = questions;
+                if (typeof metadata.author === 'string' && metadata.author) {
+                    task.author = metadata.author;
+                }
             } catch {
                 // Ignore invalid metadata
             }
         }
+        if (!task.author && handle) task.author = handle;
 
         // Load proposal
         if (await fileExists(proposalPath)) {
@@ -705,6 +1205,8 @@ export class TaskManager implements TaskBackend {
         skipValidation: boolean = false,
         tailWaiver?: string
     ): Promise<void> {
+        // Refuses an id present in several folders before anything is written.
+        const taskPath = this.requireSoleTaskDir(taskId);
         const task = await this.loadTask(taskId);
         if (!task) {
             throw new Error(`Task ${taskId} not found`);
@@ -736,7 +1238,7 @@ export class TaskManager implements TaskBackend {
                 );
             }
             if (tailWarning && tailWaiver) {
-                const tasksMdPath = join(this.tasksPath, taskId, 'tasks.md');
+                const tasksMdPath = join(taskPath, 'tasks.md');
                 try {
                     const current = readFileSync(tasksMdPath, 'utf-8');
                     await writeFileAsync(
@@ -750,10 +1252,9 @@ export class TaskManager implements TaskBackend {
             }
         }
 
-        const taskPath = join(this.tasksPath, taskId);
         const archiveDate = new Date().toISOString().split('T')[0];
         const archiveName = `${archiveDate}-${taskId}`;
-        const archiveTaskPath = join(this.archivePath, archiveName);
+        const archiveTaskPath = this.resolveTaskDir(archiveName, this.archivePath);
 
         // Ensure archive directory exists
         if (!existsSync(this.archivePath)) {
@@ -802,7 +1303,7 @@ export class TaskManager implements TaskBackend {
     }
 
     private async writeMetadata(taskId: string, metadata: Record<string, unknown>): Promise<void> {
-        const metadataPath = join(this.tasksPath, taskId, '.metadata.json');
+        const metadataPath = join(this.requireTaskDir(taskId), '.metadata.json');
         await writeFileUtil(metadataPath, JSON.stringify(metadata, null, 2));
     }
 
@@ -877,13 +1378,28 @@ export class TaskManager implements TaskBackend {
         return out.sort((a, b) => a.question.askedAt.localeCompare(b.question.askedAt));
     }
 
+    /** Regenerate the tasks README and STATE.md once, after a batch of `moveTask` calls. */
+    async refreshIndexes(): Promise<void> {
+        await this.updateReadme();
+        await this.refreshState();
+    }
+
     /**
      * v5.3.0 F3: refresh .rulebook/STATE.md after task state changes.
      */
     private async refreshState(): Promise<void> {
         try {
             const { writeState } = await import('../state/state-writer.js');
-            const tasks = await this.listTasks(false);
+            const all = await this.listTasks(false);
+            // Team mode with a known handle: STATE.md is about my tasks only
+            // (F-009); teammates' tasks are counted, not listed.
+            const mine = this.isTeamMode() ? this.ownHandleForReads() : null;
+            // Unowned legacy flat tasks are unassigned work: listed for everyone,
+            // after mine (so the active task is mine when I have one).
+            const tasks =
+                mine === null
+                    ? all
+                    : [...all.filter((t) => t.author === mine), ...all.filter((t) => !t.author)];
             const active =
                 tasks.find((t) => t.status === 'in-progress') ??
                 tasks.find((t) => t.status === 'pending') ??
@@ -909,6 +1425,15 @@ export class TaskManager implements TaskBackend {
                       }
                     : null,
                 openQuestions: awaiting,
+                ...(mine !== null
+                    ? {
+                          team: {
+                              handle: mine,
+                              tasks: tasks.map((t) => ({ id: t.id, status: t.status })),
+                              others: all.length - tasks.length,
+                          },
+                      }
+                    : {}),
                 updatedAt: new Date().toISOString(),
             });
         } catch {
@@ -920,7 +1445,8 @@ export class TaskManager implements TaskBackend {
      * Get raw task metadata (including blocks/blockedBy/cascadeImpact for v5 blocker tracking)
      */
     async getTaskMetadata(taskId: string): Promise<Record<string, unknown> | null> {
-        const taskPath = join(this.tasksPath, taskId);
+        const taskPath = this.findTaskDir(taskId);
+        if (!taskPath) return null;
         const metadataPath = join(taskPath, '.metadata.json');
         if (!(await fileExists(metadataPath))) return null;
         try {
@@ -954,11 +1480,7 @@ export class TaskManager implements TaskBackend {
      * Delete a task permanently
      */
     async deleteTask(taskId: string): Promise<void> {
-        const taskPath = join(this.tasksPath, taskId);
-
-        if (!existsSync(taskPath)) {
-            throw new Error(`Task ${taskId} not found`);
-        }
+        const taskPath = this.requireSoleTaskDir(taskId);
 
         // Remove task directory recursively
         const { rmSync } = await import('fs');
@@ -970,13 +1492,15 @@ export class TaskManager implements TaskBackend {
 }
 
 /** What the Jev gate needs from a task: no proposal, checklist, design or specs. */
-export type TaskSummary = Pick<RulebookTask, 'id' | 'title' | 'status' | 'questions'>;
+export type TaskSummary = Pick<RulebookTask, 'id' | 'title' | 'status' | 'questions' | 'author'>;
 
 /**
  * Active tasks of the file backend from their `.metadata.json` alone (id from
- * the folder name, status and decision requests from the metadata), for the
- * per-prompt gate. Read-only: never creates folders and never runs
- * migrateArchive. A missing or invalid metadata file reads as `pending`.
+ * the folder name, status, decision requests and author from the metadata),
+ * for the per-prompt gate. Read-only: never creates folders, never runs
+ * migrateArchive and never spawns git. In team mode it reads two levels
+ * (legacy flat tasks + the children of each handle folder; a handle folder is
+ * never a task). A missing or invalid metadata file reads as `pending`.
  */
 export async function listTaskSummaries(
     projectRoot: string,
@@ -989,20 +1513,60 @@ export async function listTaskSummaries(
     } catch {
         return [];
     }
-    const dirs = entries.filter((e) => e.isDirectory() && e.name !== ARCHIVE_DIR);
-    return Promise.all(
-        dirs.map(async ({ name }): Promise<TaskSummary> => {
-            const task: TaskSummary = { id: name, title: name, status: 'pending' };
+    let team = false;
+    try {
+        team = teamEnabledIn(await readFile(join(projectRoot, rulebookDir, CONFIG_FILE), 'utf-8'));
+    } catch {
+        // no config, or unreadable: mode off
+    }
+
+    const dirs: Array<{ id: string; dir: string; handle: string | null }> = [];
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (!team) {
+            if (entry.name !== ARCHIVE_DIR) {
+                dirs.push({ id: entry.name, dir: join(tasksPath, entry.name), handle: null });
+            }
+            continue;
+        }
+        const kind = classifyTopLevel(tasksPath, entry.name);
+        if (kind === 'legacy') {
+            dirs.push({ id: entry.name, dir: join(tasksPath, entry.name), handle: null });
+        } else if (kind === 'handle') {
+            const handleDir = join(tasksPath, entry.name);
+            let children: Dirent[];
             try {
-                const metadata = JSON.parse(
-                    await readFile(join(tasksPath, name, '.metadata.json'), 'utf-8')
-                );
+                children = await readdir(handleDir, { withFileTypes: true });
+            } catch {
+                continue;
+            }
+            for (const child of children) {
+                if (child.isDirectory() && !child.name.startsWith('.')) {
+                    dirs.push({
+                        id: child.name,
+                        dir: join(handleDir, child.name),
+                        handle: entry.name,
+                    });
+                }
+            }
+        }
+    }
+
+    return Promise.all(
+        dirs.map(async ({ id, dir, handle }): Promise<TaskSummary> => {
+            const task: TaskSummary = { id, title: id, status: 'pending' };
+            try {
+                const metadata = JSON.parse(await readFile(join(dir, METADATA_FILE), 'utf-8'));
                 if (metadata.status) task.status = metadata.status;
                 const questions = parseQuestions(metadata.questions);
                 if (questions.length > 0) task.questions = questions;
+                if (typeof metadata.author === 'string' && metadata.author) {
+                    task.author = metadata.author;
+                }
             } catch {
                 // no metadata, or invalid: pending
             }
+            if (!task.author && handle) task.author = handle;
             return task;
         })
     );
@@ -1037,7 +1601,11 @@ export async function resolveTaskBackend(
 
     if (tasksConfig?.backend === 'github') {
         const { GitHubTaskBackend } = await import('./github-backend.js');
-        return new GitHubTaskBackend({ repo: tasksConfig.repo, label: tasksConfig.label });
+        return new GitHubTaskBackend({
+            repo: tasksConfig.repo,
+            label: tasksConfig.label,
+            configPath: join(projectRoot, rulebookDir, CONFIG_FILE),
+        });
     }
 
     return new TaskManager(projectRoot, rulebookDir);

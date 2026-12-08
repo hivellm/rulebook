@@ -12,10 +12,22 @@ import { writeFile, fileExists, readFile, ensureDir } from '../../utils/file-sys
 
 export const STATE_FILE = '.rulebook/STATE.md';
 
+/** Team mode: at most this many of my tasks are listed, so STATE.md stays short. */
+const MAX_TEAM_TASKS = 10;
+
 export interface StateSnapshot {
     activeTask?: { id: string; phase: string; progress: string } | null;
     /** v7.2: one line per open decision request (`<task> <qN>: <question>`). */
     openQuestions?: string[];
+    /**
+     * Team mode with my handle known: my active tasks are listed, teammates'
+     * are only counted (`others`). Absent outside team mode.
+     */
+    team?: {
+        handle: string;
+        tasks: Array<{ id: string; status: string }>;
+        others: number;
+    };
     lastQualityGate?: string | null;
     healthScore?: number | null;
     updatedAt: string;
@@ -90,6 +102,25 @@ function renderState(s: StateSnapshot): string {
         lines.push('## Active task');
         lines.push('');
         lines.push('No active task.');
+        lines.push('');
+    }
+
+    if (s.team) {
+        lines.push(`## My tasks (${s.team.handle})`);
+        lines.push('');
+        if (s.team.tasks.length === 0) lines.push('None.');
+        for (const t of s.team.tasks.slice(0, MAX_TEAM_TASKS)) {
+            lines.push(`- \`${t.id}\` — ${t.status}`);
+        }
+        if (s.team.tasks.length > MAX_TEAM_TASKS) {
+            lines.push(`- … ${s.team.tasks.length - MAX_TEAM_TASKS} more`);
+        }
+        if (s.team.others > 0) {
+            lines.push('');
+            lines.push(
+                `Teammates: ${s.team.others} active task(s), not listed (\`rulebook task list --all\`).`
+            );
+        }
         lines.push('');
     }
 

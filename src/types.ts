@@ -216,6 +216,13 @@ export interface RulebookConfig {
         backend?: 'files' | 'github';
         repo?: string; // owner/name — defaults to whatever `gh` infers from the remote
         label?: string; // issue label marking rulebook tasks (default: rulebook-task)
+        // Team mode (people, not Claude Code Agent Teams): tasks live in
+        // tasks/<handle>/<task-id>/ and record their author. Off unless
+        // enabled === true. minVersion = oldest rulebook the team must run.
+        team?: {
+            enabled?: boolean;
+            minVersion?: string;
+        };
     };
     // Optional third-party integrations (v7.3). The stored decision is
     // remembered so init/update never re-decide.

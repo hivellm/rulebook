@@ -352,8 +352,14 @@ export async function configCommand(options: {
     set?: string;
     feature?: string;
     enable?: boolean;
+    disable?: boolean;
 }): Promise<void> {
     try {
+        if (options.enable && options.disable) {
+            console.error(chalk.red('Use either --enable or --disable, not both'));
+            process.exit(1);
+        }
+        const enable = options.disable ? false : options.enable;
         const cwd = process.cwd();
         const { createConfigManager } = await import('../../core/state/config-manager.js');
 
@@ -370,15 +376,13 @@ export async function configCommand(options: {
                 chalk.white(`CLI Tools: ${summary.cliTools.join(', ') || 'None detected'}`)
             );
             console.log(chalk.white(`Enabled Features: ${summary.enabledFeatures.join(', ')}`));
-        } else if (options.feature && typeof options.enable === 'boolean') {
+        } else if (options.feature && typeof enable === 'boolean') {
             await configManager.toggleFeature(
                 options.feature as keyof RulebookConfig['features'],
-                options.enable
+                enable
             );
             console.log(
-                chalk.green(
-                    `✅ Feature '${options.feature}' ${options.enable ? 'enabled' : 'disabled'}`
-                )
+                chalk.green(`✅ Feature '${options.feature}' ${enable ? 'enabled' : 'disabled'}`)
             );
         } else if (options.set) {
             const [key, value] = options.set.split('=');

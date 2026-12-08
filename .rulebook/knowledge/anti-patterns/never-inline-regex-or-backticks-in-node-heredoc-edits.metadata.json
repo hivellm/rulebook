@@ -1,0 +1,10 @@
+{
+  "id": "never-inline-regex-or-backticks-in-node-heredoc-edits",
+  "type": "anti-pattern",
+  "title": "Never inline regex escapes or backticks in node heredoc edits",
+  "category": "tooling",
+  "description": "Anti-pattern: node heredoc edits with template literals drop regex backslashes (\d becomes d) and shell-quoted variants expand backticks; use the Edit tool for such replacements.",
+  "createdAt": "2026-12-08T05:05:00.000Z",
+  "tags": [],
+  "source": "manual"
+}

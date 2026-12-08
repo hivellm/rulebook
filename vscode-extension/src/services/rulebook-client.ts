@@ -2,6 +2,7 @@ import { execSync } from 'child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { basename, join } from 'path';
+import { listTaskDirs, type TaskDir } from './task-dirs';
 
 // better-sqlite3 is a native module — require at runtime with graceful fallback
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -59,6 +60,8 @@ export interface AgentTeam {
 
 export interface TaskInfo {
     id: string;
+    /** Team mode: the task's author (metadata, else its handle folder). */
+    author?: string;
     status: 'active' | 'completed' | 'archived';
     hasProposal: boolean;
     taskCount: number;
@@ -83,6 +86,15 @@ export interface MemorySearchResult {
     title: string;
     type: string;
     score: number;
+}
+
+/** Author from the task's metadata, else the handle folder it sits in. */
+function readAuthor(task: TaskDir): string | undefined {
+    try {
+        const meta = JSON.parse(readFileSync(join(task.dir, '.metadata.json'), 'utf-8'));
+        if (typeof meta?.author === 'string' && meta.author) return meta.author;
+    } catch { /* no metadata */ }
+    return task.handle ?? undefined;
 }
 
 export class RulebookClient {
@@ -115,16 +127,9 @@ export class RulebookClient {
         const tasks: TaskInfo[] = [];
 
         for (const root of this.roots) {
-            const tasksDir = join(root, '.rulebook', 'tasks');
-            if (!existsSync(tasksDir)) continue;
-
             try {
-                const entries = readdirSync(tasksDir);
-                for (const entry of entries) {
-                    if (entry === 'archive') continue;
-                    const taskPath = join(tasksDir, entry);
-                    if (!statSync(taskPath).isDirectory()) continue;
-
+                for (const found of listTaskDirs(root)) {
+                    const taskPath = found.dir;
                     const tasksFile = join(taskPath, 'tasks.md');
                     let taskCount = 0;
                     let completedCount = 0;
@@ -139,8 +144,10 @@ export class RulebookClient {
                         }
                     }
 
+                    const author = readAuthor(found);
                     tasks.push({
-                        id: entry,
+                        id: found.id,
+                        ...(author ? { author } : {}),
                         status: completedCount === taskCount && taskCount > 0 ? 'completed' : 'active',
                         hasProposal: existsSync(join(taskPath, 'proposal.md')),
                         taskCount,
@@ -153,13 +160,23 @@ export class RulebookClient {
         return tasks;
     }
 
-    /** Get task details (searches all roots) */
-    getTaskDetails(taskId: string): string | null {
+    /** Locate an active task's folder in any root, in either layout. */
+    findTask(taskId: string): { root: string; dir: string } | null {
         for (const root of this.roots) {
-            const f = join(root, '.rulebook', 'tasks', taskId, 'tasks.md');
-            if (existsSync(f)) return readFileSync(f, 'utf-8');
+            try {
+                const found = listTaskDirs(root).find((t) => t.id === taskId);
+                if (found) return { root, dir: found.dir };
+            } catch { /* ignore */ }
         }
         return null;
+    }
+
+    /** Get task details (searches all roots) */
+    getTaskDetails(taskId: string): string | null {
+        const found = this.findTask(taskId);
+        if (!found) return null;
+        const f = join(found.dir, 'tasks.md');
+        return existsSync(f) ? readFileSync(f, 'utf-8') : null;
     }
 
     /** Get memory stats (aggregated across all roots) */
@@ -331,12 +348,8 @@ export class RulebookClient {
 
     /** Archive a task (finds the right root) */
     archiveTask(taskId: string): boolean {
-        for (const root of this.roots) {
-            if (existsSync(join(root, '.rulebook', 'tasks', taskId))) {
-                return this.exec(`task archive ${taskId}`, root) !== null;
-            }
-        }
-        return false;
+        const found = this.findTask(taskId);
+        return found !== null && this.exec(`task archive ${taskId}`, found.root) !== null;
     }
 
     /** Trigger reindex (all roots) */
