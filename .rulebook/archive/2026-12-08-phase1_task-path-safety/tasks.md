@@ -4,6 +4,6 @@
 - [x] 1.3 Fix src/index.ts config command not passing options.disable; test it
 
 ## 2. Tail (docs + tests — check or waive with tailWaiver)
-- [ ] 2.1 Update or create documentation covering the implementation
+- [x] 2.1 Update or create documentation covering the implementation
 - [x] 2.2 Write tests covering the new behavior
 - [x] 2.3 Run tests and confirm they pass

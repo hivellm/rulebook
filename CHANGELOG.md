@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 7.6.0
+
+Team mode: an opt-in layout for projects where several developers share one
+task store (`docs/analysis/teams-mode/`, guide `docs/guides/team-mode.md`).
+Off by default — nothing changes until a project runs `rulebook team enable`.
+
+### Added
+
+- **Team-mode task layout** (`tasks.team.enabled` in `.rulebook/rulebook.json`).
+  Tasks live in `.rulebook/tasks/<handle>/<task-id>/` and record `author` and
+  `createdBy` in `.metadata.json`. Ids stay unique project-wide, handle folders
+  are never read as tasks, and legacy flat tasks keep working. The archive
+  stays flat; the author moves with the task.
+- **Developer identity** (`src/core/tasks/identity.ts`): `RULEBOOK_USER`, then
+  `git config rulebook.user` (local, never committed). Without either, creating
+  a task fails with `author-unknown`, a handle suggested from `user.name`, and
+  the command that fixes it. Reads never spawn git.
+
+### Fixed
+
+- **Path traversal in task ids.** `delete` (MCP and CLI) joined the raw id into
+  a recursive `rmSync`, so `../specs` deleted outside the task store; `create`
+  escaped the same way via `phase1_../../x`. Every id-based path now goes
+  through one resolver that refuses separators, `..`, NUL and absolute ids.
+- `rulebook config --feature <name> --disable` never disabled the feature.
+
 ## [Unreleased] — 7.5.0
 
 Performance release. Measured on 2026-10-14 with several Claude Code and Codex
