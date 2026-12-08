@@ -1,20 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
-import {
-    existsSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    rmdirSync,
-    rmSync,
-    writeFileSync,
-} from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { createTaskManager, type TaskManager } from '../src/core/tasks/task-manager.js';
 import { configCommand } from '../src/cli/commands/misc.js';
 import { createConfigManager, getDefaultConfig } from '../src/core/state/config-manager.js';
-
-/** Fixtures live inside the project (owner's rule: no OS temp dirs). */
-const FIXTURES_ROOT = join(__dirname, '.fixtures-run');
+import { fixtureDir, removeFixturesRootIfEmpty } from './helpers/fixtures-run.js';
 
 const TASK_CONTENT = {
     why: 'Valid task used to prove path safety leaves real ids alone',
@@ -37,21 +27,7 @@ const UNSAFE_IDS = [
     'phase1_a\0b',
 ];
 
-function fixtureDir(suite: string): string {
-    const dir = join(
-        FIXTURES_ROOT,
-        `${suite}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    );
-    mkdirSync(dir, { recursive: true });
-    return dir;
-}
-
-afterAll(() => {
-    // Drop the shared fixtures root only when no other suite still uses it.
-    if (existsSync(FIXTURES_ROOT) && readdirSync(FIXTURES_ROOT).length === 0) {
-        rmdirSync(FIXTURES_ROOT);
-    }
-});
+afterAll(removeFixturesRootIfEmpty);
 
 describe('TaskManager path safety (F-023)', () => {
     let projectDir: string;
