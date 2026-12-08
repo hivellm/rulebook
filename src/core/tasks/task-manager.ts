@@ -11,7 +11,7 @@ import {
 } from 'fs';
 import { readdir, readFile } from 'fs/promises';
 import { promisify } from 'util';
-import { join } from 'path';
+import { isAbsolute, join, relative, resolve } from 'path';
 import {
     fileExists,
     readFile as readFileUtil,
@@ -337,7 +337,28 @@ export class TaskManager implements TaskBackend {
      * Get the path to a task directory
      */
     getTaskPath(taskId: string): string {
-        return join(this.tasksPath, taskId);
+        return this.resolveTaskDir(taskId);
+    }
+
+    /**
+     * Resolve a task id to its folder under `base` (the active store by
+     * default). Every id-based path goes through here (F-023): the id must be
+     * a single folder name, and the result must stay strictly inside `base`,
+     * so an id such as `../specs` can never reach outside the task store.
+     * Checks path safety only — the phase prefix is validateTaskId's job, so
+     * legacy archived ids still resolve.
+     */
+    private resolveTaskDir(taskId: string, base: string = this.tasksPath): string {
+        if (!taskId || /[/\\\0]/.test(taskId) || taskId.includes('..') || isAbsolute(taskId)) {
+            throw new Error(
+                `Task ID "${taskId}" must be a single folder name (no "/", "\\", "..", NUL or absolute path)`
+            );
+        }
+        const rel = relative(resolve(base), resolve(base, taskId));
+        if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+            throw new Error(`Task ID "${taskId}" resolves outside the task store`);
+        }
+        return join(base, taskId);
     }
 
     /**
@@ -376,7 +397,7 @@ export class TaskManager implements TaskBackend {
             throw new Error(nameValidation.error);
         }
 
-        const taskPath = join(this.tasksPath, taskId);
+        const taskPath = this.resolveTaskDir(taskId);
         if (existsSync(taskPath)) {
             throw new Error(`Task ${taskId} already exists`);
         }
@@ -396,9 +417,9 @@ export class TaskManager implements TaskBackend {
 
         // The temp dir sits beside tasks/ (same volume, so the rename is atomic)
         // rather than inside it, so listTasks() never sees a half-written task.
-        const tempPath = join(
-            this.rulebookPath,
-            `.creating-${taskId}-${process.pid}-${Date.now()}`
+        const tempPath = this.resolveTaskDir(
+            `.creating-${taskId}-${process.pid}-${Date.now()}`,
+            this.rulebookPath
         );
         try {
             mkdirSync(join(tempPath, SPECS_DIR), { recursive: true });
@@ -599,7 +620,7 @@ export class TaskManager implements TaskBackend {
      */
     async loadTask(taskId: string, archived: boolean = false): Promise<RulebookTask | null> {
         const basePath = archived ? this.archivePath : this.tasksPath;
-        const taskPath = join(basePath, taskId);
+        const taskPath = this.resolveTaskDir(taskId, basePath);
 
         if (!existsSync(taskPath)) {
             return null;
@@ -736,7 +757,7 @@ export class TaskManager implements TaskBackend {
                 );
             }
             if (tailWarning && tailWaiver) {
-                const tasksMdPath = join(this.tasksPath, taskId, 'tasks.md');
+                const tasksMdPath = join(this.resolveTaskDir(taskId), 'tasks.md');
                 try {
                     const current = readFileSync(tasksMdPath, 'utf-8');
                     await writeFileAsync(
@@ -750,10 +771,10 @@ export class TaskManager implements TaskBackend {
             }
         }
 
-        const taskPath = join(this.tasksPath, taskId);
+        const taskPath = this.resolveTaskDir(taskId);
         const archiveDate = new Date().toISOString().split('T')[0];
         const archiveName = `${archiveDate}-${taskId}`;
-        const archiveTaskPath = join(this.archivePath, archiveName);
+        const archiveTaskPath = this.resolveTaskDir(archiveName, this.archivePath);
 
         // Ensure archive directory exists
         if (!existsSync(this.archivePath)) {
@@ -802,7 +823,7 @@ export class TaskManager implements TaskBackend {
     }
 
     private async writeMetadata(taskId: string, metadata: Record<string, unknown>): Promise<void> {
-        const metadataPath = join(this.tasksPath, taskId, '.metadata.json');
+        const metadataPath = join(this.resolveTaskDir(taskId), '.metadata.json');
         await writeFileUtil(metadataPath, JSON.stringify(metadata, null, 2));
     }
 
@@ -920,8 +941,7 @@ export class TaskManager implements TaskBackend {
      * Get raw task metadata (including blocks/blockedBy/cascadeImpact for v5 blocker tracking)
      */
     async getTaskMetadata(taskId: string): Promise<Record<string, unknown> | null> {
-        const taskPath = join(this.tasksPath, taskId);
-        const metadataPath = join(taskPath, '.metadata.json');
+        const metadataPath = join(this.resolveTaskDir(taskId), '.metadata.json');
         if (!(await fileExists(metadataPath))) return null;
         try {
             return JSON.parse(await readFileUtil(metadataPath));
@@ -954,7 +974,7 @@ export class TaskManager implements TaskBackend {
      * Delete a task permanently
      */
     async deleteTask(taskId: string): Promise<void> {
-        const taskPath = join(this.tasksPath, taskId);
+        const taskPath = this.resolveTaskDir(taskId);
 
         if (!existsSync(taskPath)) {
             throw new Error(`Task ${taskId} not found`);

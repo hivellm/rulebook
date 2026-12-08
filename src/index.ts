@@ -162,6 +162,7 @@ program
             set: options.set,
             feature: options.feature,
             enable: options.enable,
+            disable: options.disable,
         })
     );
 
