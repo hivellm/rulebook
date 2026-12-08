@@ -6,6 +6,7 @@ import { TaskManager, renderTasks } from '../src/core/tasks/task-manager.js';
 import { clearIdentityCache, type IdentityDeps } from '../src/core/tasks/identity.js';
 import {
     TEAM_MIN_VERSION,
+    TeamMigrationError,
     applyTeamMigration,
     compareVersions,
     listFlatTasks,
@@ -131,6 +132,8 @@ interface FakeGitOptions {
     creators?: Record<string, string[]>;
     /** `git log --format=%an -- tasks` output lines (update hint). */
     log?: string[];
+    /** `git config --get <key>` values; unset keys fail like real git. */
+    config?: Record<string, string>;
 }
 
 /** A git double: status, ls-files, log and mv (a real rename), recording every call. */
@@ -144,6 +147,9 @@ function fakeGit(opts: FakeGitOptions = {}): GitRunner {
             return (opts.creators?.[args[args.length - 1]] ?? []).join('\n');
         }
         if (cmd === 'log') return (opts.log ?? []).join('\n');
+        if (cmd === 'config' && args[1] === '--get' && opts.config?.[args[2]] !== undefined) {
+            return opts.config[args[2]];
+        }
         if (cmd === 'mv') {
             renameSync(join(projectDir, args[1]), join(projectDir, args[2]));
             return '';
@@ -167,10 +173,12 @@ const rel = (id: string): string => `.rulebook/tasks/${id}/proposal.md`;
 
 describe('helpers', () => {
     it('parses --assign values and rejects malformed ones', () => {
-        expect(parseAssignments(['phase1_a=jane', ' phase1_b = ravi '])).toEqual({
-            phase1_a: 'jane',
-            phase1_b: 'ravi',
-        });
+        expect(parseAssignments(['phase1_a=jane', ' phase1_b = ravi '])).toEqual(
+            new Map([
+                ['phase1_a', 'jane'],
+                ['phase1_b', 'ravi'],
+            ])
+        );
         expect(() => parseAssignments(['phase1_a'])).toThrow(/must be <task-id>=<handle>/);
         expect(() => parseAssignments(['=jane'])).toThrow(/must be/);
         expect(() => parseAssignments(['phase1_a='])).toThrow(/must be/);
@@ -225,8 +233,7 @@ describe('planTeamMigration', () => {
             projectRoot: projectDir,
             rulebookDir: '.rulebook',
             me: 'me',
-            assign: { phase1_c: 'ravi' },
-            teamMode: false,
+            assign: new Map([['phase1_c', 'ravi']]),
             git,
         });
         expect(plan.problems).toEqual([]);
@@ -245,7 +252,6 @@ describe('planTeamMigration', () => {
             projectRoot: projectDir,
             rulebookDir: '.rulebook',
             me: 'me',
-            teamMode: false,
             git: fakeGit({ tracked: [rel('phase1_a')], creators: { [rel('phase1_a')]: ['***'] } }),
         });
         expect(plan.entries[0]).toMatchObject({ handle: 'me', source: 'me' });
@@ -260,13 +266,12 @@ describe('planTeamMigration', () => {
             projectRoot: projectDir,
             rulebookDir: '.rulebook',
             me: 'me',
-            assign: {
-                phase1_missing: 'jane',
-                phase1_a: 'Bad Handle!',
-                ravi: 'jane',
-                phase1_dup: 'ravi',
-            },
-            teamMode: false,
+            assign: new Map([
+                ['phase1_missing', 'jane'],
+                ['phase1_a', 'Bad Handle!'],
+                ['ravi', 'jane'],
+                ['phase1_dup', 'ravi'],
+            ]),
             git: null,
         });
         const problems = plan.problems.join('\n');
@@ -282,23 +287,160 @@ describe('planTeamMigration', () => {
             projectRoot: projectDir,
             rulebookDir: '.rulebook',
             me: null,
-            teamMode: false,
             git: null,
         });
         expect(plan.problems[0]).toMatch(/phase1_a: git cannot attribute it/);
     });
 
-    it('with the mode on, refuses a flat task without a phase prefix', () => {
+    it('plans a flat task without a phase prefix like any other (its task files mark it as a task)', () => {
+        writeTeamConfig(projectDir, '.rulebook', { enabled: true });
         writeTask(join(tasksDir, 'oldtask'));
         const plan = planTeamMigration({
             projectRoot: projectDir,
             rulebookDir: '.rulebook',
             me: 'me',
-            teamMode: true,
             git: null,
         });
-        expect(plan.entries).toEqual([]);
-        expect(plan.problems[0]).toMatch(/tasks\/oldtask has no phase prefix/);
+        expect(plan.problems).toEqual([]);
+        expect(plan.entries).toMatchObject([{ id: 'oldtask', handle: 'me', source: 'me' }]);
+    });
+
+    it('takes the author recorded in the metadata (author, else createdBy) before git', () => {
+        writeTask(join(tasksDir, 'phase1_a'), { author: 'bob' });
+        writeTask(join(tasksDir, 'phase1_b'), { author: 'Not A Handle', createdBy: 'carol' });
+        writeTask(join(tasksDir, 'phase1_c'), { author: 'bob' });
+        writeTask(join(tasksDir, 'phase1_d'), { author: 'Bad!' });
+        const git = fakeGit({
+            tracked: [rel('phase1_a'), rel('phase1_b'), rel('phase1_d')],
+            creators: {
+                [rel('phase1_a')]: ['Whoever Disabled'],
+                [rel('phase1_b')]: ['Whoever Disabled'],
+                [rel('phase1_d')]: ['Ann'],
+            },
+        });
+        const plan = planTeamMigration({
+            projectRoot: projectDir,
+            rulebookDir: '.rulebook',
+            me: 'me',
+            assign: new Map([['phase1_c', 'ravi']]),
+            git,
+        });
+        expect(plan.problems).toEqual([]);
+        expect(plan.entries.map((e) => [e.id, e.handle, e.source])).toEqual([
+            ['phase1_a', 'bob', 'metadata'],
+            ['phase1_b', 'carol', 'metadata'],
+            ['phase1_c', 'ravi', 'assign'],
+            ['phase1_d', 'ann', 'git'],
+        ]);
+    });
+
+    it('maps a git creator who is me (same user.name or user.email) to my handle', () => {
+        writeTask(join(tasksDir, 'phase1_byname'));
+        writeTask(join(tasksDir, 'phase1_byemail'));
+        writeTask(join(tasksDir, 'phase1_other'));
+        const git = fakeGit({
+            tracked: [rel('phase1_byname'), rel('phase1_byemail'), rel('phase1_other')],
+            creators: {
+                [rel('phase1_byname')]: ['Andre Ferreira\0old@example.test'],
+                [rel('phase1_byemail')]: ['A. F. (laptop)\0Andre@Example.test'],
+                [rel('phase1_other')]: ['Bea Lima\0bea@example.test'],
+            },
+            config: { 'user.name': 'Andre Ferreira', 'user.email': 'andre@example.test' },
+        });
+        const plan = planTeamMigration({
+            projectRoot: projectDir,
+            rulebookDir: '.rulebook',
+            me: 'andre',
+            git,
+        });
+        expect(plan.entries.map((e) => [e.id, e.handle, e.source])).toEqual([
+            ['phase1_byemail', 'andre', 'git'],
+            ['phase1_byname', 'andre', 'git'],
+            ['phase1_other', 'bea-lima', 'git'],
+        ]);
+        // user.name / user.email are read once per plan
+        expect(gitCalls.filter((c) => c[0] === 'config')).toHaveLength(2);
+    });
+
+    it('refuses, case-insensitively, a task or folder whose name is a target handle', () => {
+        writeTask(join(tasksDir, 'phase1_a'));
+        writeTask(join(tasksDir, 'Bob')); // a flat task "Bob": one folder with "bob" on Windows/macOS
+        const plan = planTeamMigration({
+            projectRoot: projectDir,
+            rulebookDir: '.rulebook',
+            me: 'me',
+            assign: new Map([['phase1_a', 'bob']]),
+            git: null,
+        });
+        expect(plan.problems.join('\n')).toMatch(
+            /tasks\/Bob is a task named like the target handle "bob"/
+        );
+
+        rmSync(join(tasksDir, 'Bob'), { recursive: true });
+        mkdirSync(join(tasksDir, 'Me', 'notes'), { recursive: true }); // not a task, not a handle
+        const plan2 = planTeamMigration({
+            projectRoot: projectDir,
+            rulebookDir: '.rulebook',
+            me: 'me',
+            git: null,
+        });
+        expect(plan2.problems.join('\n')).toMatch(
+            /tasks\/Me differs from the target handle "me" only in case/
+        );
+    });
+
+    it('never reads a prototype key as an --assign (tasks named toString / constructor)', () => {
+        writeTask(join(tasksDir, 'toString'));
+        writeTask(join(tasksDir, 'constructor'));
+        const plan = planTeamMigration({
+            projectRoot: projectDir,
+            rulebookDir: '.rulebook',
+            me: 'me',
+            assign: parseAssignments([]),
+            git: null,
+        });
+        expect(plan.problems).toEqual([]);
+        expect(plan.entries.map((e) => [e.id, e.handle, e.source])).toEqual([
+            ['constructor', 'me', 'me'],
+            ['toString', 'me', 'me'],
+        ]);
+        expect(
+            planTeamMigration({
+                projectRoot: projectDir,
+                rulebookDir: '.rulebook',
+                me: 'me',
+                git: null,
+            }).entries.map((e) => e.source)
+        ).toEqual(['me', 'me']);
+    });
+
+    it('counts a task as moved when only its metadata write failed, and says so', async () => {
+        writeTask(join(tasksDir, 'phase1_a'));
+        writeTask(join(tasksDir, 'phase1_b'));
+        const base = fakeGit({
+            tracked: [rel('phase1_a')],
+            creators: { [rel('phase1_a')]: ['Ann'] },
+        });
+        const git: GitRunner = (args) => {
+            const result = base(args);
+            if (args[0] === 'mv') mkdirSync(join(projectDir, args[2], '.metadata.json'));
+            return result;
+        };
+        const plan = planTeamMigration({
+            projectRoot: projectDir,
+            rulebookDir: '.rulebook',
+            me: 'me',
+            git,
+        });
+        const tm = new TaskManager(projectDir, '.rulebook', identity('me'));
+        const err = await applyTeamMigration(tm, plan, projectDir, git).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(TeamMigrationError);
+        expect((err as TeamMigrationError).done).toEqual(['phase1_a']);
+        expect((err as Error).message).toMatch(
+            /Stopped after phase1_a \(1 of 2 moved\): Task phase1_a moved to .*could not be written/
+        );
+        expect(existsSync(join(tasksDir, 'ann', 'phase1_a', 'proposal.md'))).toBe(true);
+        expect(existsSync(join(tasksDir, 'phase1_b'))).toBe(true);
     });
 
     it('applies through moveTask: git mv when tracked, rename otherwise, author written', async () => {
@@ -312,7 +454,6 @@ describe('planTeamMigration', () => {
             projectRoot: projectDir,
             rulebookDir: '.rulebook',
             me: 'me',
-            teamMode: false,
             git,
         });
         const tm = new TaskManager(projectDir, '.rulebook', identity('me'));
@@ -488,6 +629,17 @@ describe('rulebook team disable', () => {
         });
         const tm = new TaskManager(projectDir, '.rulebook', identity('me'));
         expect((await tm.listTasks()).map((t) => t.id).sort()).toEqual(['phase1_a', 'phase1_b']);
+
+        // Re-enable without --assign: the recorded author brings phase1_b back to bob.
+        out = [];
+        expect(await teamEnableCommand({ yes: true }, deps())).toBe(0);
+        expect(text()).toMatch(/phase1_b\s+bob\s+recorded author/);
+        expect(existsSync(join(tasksDir, 'bob', 'phase1_b', 'proposal.md'))).toBe(true);
+        expect(existsSync(join(tasksDir, 'me', 'phase1_a', 'proposal.md'))).toBe(true);
+        expect(readJson(join(tasksDir, 'bob', 'phase1_b', '.metadata.json'))).toMatchObject({
+            author: 'bob',
+            createdBy: 'bob',
+        });
     });
 
     it('refuses the whole run on an id clash or a non-prefixed id', async () => {

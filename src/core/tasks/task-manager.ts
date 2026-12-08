@@ -11,7 +11,7 @@ import {
 } from 'fs';
 import { readdir, readFile } from 'fs/promises';
 import { promisify } from 'util';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import {
     fileExists,
     readFile as readFileUtil,
@@ -61,14 +61,21 @@ export function teamEnabledIn(raw: string): boolean {
     }
 }
 
+/** A top-level folder of `tasks/` holding one of these is a task, never a handle folder. */
+const TASK_MARKERS = ['proposal.md', 'tasks.md', METADATA_FILE];
+
 /**
- * Team mode: what a top-level folder of `tasks/` is. A phase-prefixed name is a
- * legacy flat task; a valid handle is a handle folder whose children are tasks
- * (never a task itself, F-003); anything else (`archive`, dot-dirs, names that
- * are not a valid handle) is skipped.
+ * Team mode: what the top-level folder `name` of `tasksPath` is. A
+ * phase-prefixed name, or a folder holding a task file (`proposal.md`,
+ * `tasks.md`, `.metadata.json` — e.g. a pre-prefix task merged in later), is a
+ * legacy flat task; otherwise a valid handle is a handle folder whose children
+ * are tasks (never a task itself, F-003); anything else (`archive`, dot-dirs,
+ * names that are not a valid handle) is skipped.
  */
-function classifyTopLevel(name: string): 'legacy' | 'handle' | null {
+function classifyTopLevel(tasksPath: string, name: string): 'legacy' | 'handle' | null {
+    if (name === ARCHIVE_DIR || name.startsWith('.')) return null;
     if (PHASE_PREFIX_REGEX.test(name)) return 'legacy';
+    if (TASK_MARKERS.some((marker) => existsSync(join(tasksPath, name, marker)))) return 'legacy';
     return validateHandle(name).valid ? 'handle' : null;
 }
 
@@ -77,6 +84,24 @@ function isDirectory(path: string): boolean {
         return statSync(path).isDirectory();
     } catch {
         return false;
+    }
+}
+
+/**
+ * `moveTask` moved the folder but could not write its `.metadata.json`: the
+ * task is at `target` (and counts as moved); only the metadata update is lost.
+ */
+export class TaskMetadataWriteError extends Error {
+    readonly target: string;
+
+    constructor(taskId: string, target: string, cause: unknown) {
+        super(
+            `Task ${taskId} moved to ${target}, but its ${METADATA_FILE} could not be written: ${
+                cause instanceof Error ? cause.message : String(cause)
+            }`
+        );
+        this.name = 'TaskMetadataWriteError';
+        this.target = target;
     }
 }
 
@@ -389,7 +414,7 @@ export class TaskManager implements TaskBackend {
     listHandles(): string[] {
         if (!existsSync(this.tasksPath)) return [];
         return readdirSync(this.tasksPath, { withFileTypes: true })
-            .filter((e) => e.isDirectory() && classifyTopLevel(e.name) === 'handle')
+            .filter((e) => e.isDirectory() && classifyTopLevel(this.tasksPath, e.name) === 'handle')
             .map((e) => e.name)
             .sort();
     }
@@ -410,12 +435,16 @@ export class TaskManager implements TaskBackend {
      * Move an active task to `tasks/<targetHandle>/<id>/`, or back to the
      * legacy flat `tasks/<id>/` when `targetHandle` is null. Works in either
      * mode (team enable/disable move tasks around the switch). Sets metadata
-     * `author` to `targetHandle` (a move to flat keeps the recorded author);
-     * every other metadata field (status, questions, blockedBy...) is kept.
-     * Refuses when the target exists. Does not regenerate README/STATE — the
+     * `author` to `targetHandle` (a move to flat keeps the recorded author),
+     * sets `createdBy` when absent (the previous author, else `targetHandle`),
+     * and a move between two handle folders (reassign) appends
+     * `{ from, to, at }` to `reassigned`; every other metadata field (status,
+     * questions, blockedBy...) is kept. Refuses when the target exists or the
+     * id exists in more than one folder. Does not regenerate README/STATE — the
      * caller does that once after its moves (`refreshIndexes`). `rename` does
      * the folder move (default `renameSync`; `rulebook team enable` passes a
-     * `git mv`). Returns the new folder.
+     * `git mv`). Returns the new folder. Throws TaskMetadataWriteError when the
+     * folder moved but its metadata could not be written.
      */
     async moveTask(
         taskId: string,
@@ -424,9 +453,10 @@ export class TaskManager implements TaskBackend {
     ): Promise<string> {
         // Mode off, a flat folder without a phase prefix (pre-prefix task) is
         // still a task and must be movable before team mode reads it as a handle.
+        const matches = this.taskDirMatches(taskId);
+        this.refuseCopies(taskId, matches);
         const source =
-            this.searchTaskDir(taskId, true) ??
-            (this.isTeamMode() ? null : this.searchTaskDir(taskId, false));
+            matches[0]?.dir ?? (this.isTeamMode() ? null : this.searchTaskDir(taskId, false));
         if (!source) {
             throw new Error(`Task ${taskId} not found`);
         }
@@ -468,13 +498,37 @@ export class TaskManager implements TaskBackend {
             }
         }
 
+        let next: Record<string, unknown> | null = null;
+        if (metadata) {
+            const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+            const previous = text(metadata.author);
+            next = {
+                ...metadata,
+                author: targetHandle,
+                createdBy: text(metadata.createdBy) ?? previous ?? targetHandle,
+            };
+            const fromHandle = this.handleOf(source);
+            if (fromHandle !== null && fromHandle !== targetHandle) {
+                const history = Array.isArray(metadata.reassigned) ? metadata.reassigned : [];
+                next.reassigned = [
+                    ...history,
+                    {
+                        from: previous ?? fromHandle,
+                        to: targetHandle,
+                        at: new Date().toISOString(),
+                    },
+                ];
+            }
+        }
+
         mkdirSync(dirname(target), { recursive: true });
         rename(source, target);
-        if (metadata) {
-            await writeFileUtil(
-                join(target, METADATA_FILE),
-                JSON.stringify({ ...metadata, author: targetHandle }, null, 2)
-            );
+        if (next) {
+            try {
+                await writeFileUtil(join(target, METADATA_FILE), JSON.stringify(next, null, 2));
+            } catch (err) {
+                throw new TaskMetadataWriteError(taskId, target, err);
+            }
         }
         return target;
     }
@@ -503,7 +557,7 @@ export class TaskManager implements TaskBackend {
         const out: Array<{ id: string; dir: string; handle: string | null }> = [];
         for (const entry of readdirSync(this.tasksPath, { withFileTypes: true })) {
             if (!entry.isDirectory()) continue;
-            const kind = classifyTopLevel(entry.name);
+            const kind = classifyTopLevel(this.tasksPath, entry.name);
             if (kind === 'legacy') {
                 out.push({ id: entry.name, dir: join(this.tasksPath, entry.name), handle: null });
             } else if (kind === 'handle') {
@@ -524,26 +578,65 @@ export class TaskManager implements TaskBackend {
 
     /** findTaskDir with the layout chosen by the caller (`nested` = team layout). */
     private searchTaskDir(taskId: string, nested: boolean): string | null {
-        const flat = this.resolveTaskDir(taskId);
         if (!nested) {
+            const flat = this.resolveTaskDir(taskId);
             return existsSync(flat) ? flat : null;
         }
-        if (taskId.startsWith('.')) return null;
+        return this.taskDirMatches(taskId)[0]?.dir ?? null;
+    }
+
+    /**
+     * Every folder holding active task `taskId` in the team layout, in a fixed
+     * order: my handle folder first, then the other handle folders by name,
+     * then the legacy flat folder. Several entries mean the same id exists in
+     * several places (e.g. after a merge); identity is resolved only then.
+     */
+    private taskDirMatches(taskId: string): Array<{ dir: string; handle: string | null }> {
+        const flat = this.resolveTaskDir(taskId);
+        if (taskId.startsWith('.')) return [];
 
         const matches: Array<{ dir: string; handle: string | null }> = [];
         for (const handle of this.listHandles()) {
             const dir = this.resolveTaskDir(taskId, join(this.tasksPath, handle));
             if (isDirectory(dir)) matches.push({ dir, handle });
         }
-        if (classifyTopLevel(taskId) === 'legacy' && isDirectory(flat)) {
+        if (classifyTopLevel(this.tasksPath, taskId) === 'legacy' && isDirectory(flat)) {
             matches.push({ dir: flat, handle: null });
         }
-        if (matches.length <= 1) {
-            return matches[0]?.dir ?? null;
-        }
-        // Same id in several places (e.g. after a merge): mine first.
+        if (matches.length <= 1) return matches;
         const mine = this.ownHandleForReads();
-        return (matches.find((m) => mine !== null && m.handle === mine) ?? matches[0]).dir;
+        const own = matches.filter((m) => mine !== null && m.handle === mine);
+        return [...own, ...matches.filter((m) => !own.includes(m))];
+    }
+
+    /**
+     * Refuse a destructive operation (delete, archive, move, reassign) on an id
+     * that exists in more than one folder: picking one silently could destroy
+     * the wrong copy. The error lists every copy.
+     */
+    private refuseCopies(taskId: string, matches: Array<{ dir: string }>): void {
+        if (matches.length <= 1) return;
+        const where = matches
+            .map((m) => relative(this.rulebookPath, m.dir).split(sep).join('/'))
+            .sort()
+            .join(', ');
+        throw new Error(
+            `Task ${taskId} exists in ${matches.length} folders (${where}); keep one copy (remove or rename the others by hand), then retry`
+        );
+    }
+
+    /**
+     * The one folder of a task a destructive operation may touch: throws when
+     * the task does not exist or (team mode) exists in several folders.
+     */
+    private requireSoleTaskDir(taskId: string): string {
+        if (!this.isTeamMode()) return this.requireTaskDir(taskId);
+        const matches = this.taskDirMatches(taskId);
+        this.refuseCopies(taskId, matches);
+        if (matches.length === 0) {
+            throw new Error(`Task ${taskId} not found`);
+        }
+        return matches[0].dir;
     }
 
     /** My handle for a read: never throws, null when unknown or misconfigured. */
@@ -610,16 +703,25 @@ export class TaskManager implements TaskBackend {
      * a single folder name, and the result must stay strictly inside `base`,
      * so an id such as `../specs` can never reach outside the task store.
      * Checks path safety only — the phase prefix is validateTaskId's job, so
-     * legacy archived ids still resolve.
+     * legacy archived ids still resolve. An inner `..` (`phase1_v1..2-upgrade`)
+     * is a plain name; `.`, `..` and a trailing dot or space (Windows drops
+     * them, so the folder would be another one) are refused.
      */
     private resolveTaskDir(taskId: string, base: string = this.tasksPath): string {
-        if (!taskId || /[/\\\0]/.test(taskId) || taskId.includes('..') || isAbsolute(taskId)) {
+        if (
+            !taskId ||
+            taskId === '.' ||
+            taskId === '..' ||
+            /[/\\\0]/.test(taskId) ||
+            /[. ]$/.test(taskId) ||
+            isAbsolute(taskId)
+        ) {
             throw new Error(
-                `Task ID "${taskId}" must be a single folder name (no "/", "\\", "..", NUL or absolute path)`
+                `Task ID "${taskId}" must be a single folder name (no "/", "\\", NUL, absolute path, "." or "..", or trailing dot or space)`
             );
         }
         const rel = relative(resolve(base), resolve(base, taskId));
-        if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+        if (!rel || rel.split(sep)[0] === '..' || isAbsolute(rel)) {
             throw new Error(`Task ID "${taskId}" resolves outside the task store`);
         }
         return join(base, taskId);
@@ -899,7 +1001,8 @@ export class TaskManager implements TaskBackend {
 
     /**
      * List all tasks, or one author's (`filter`): `{ mine: true }` throws
-     * AuthorUnknownError when no handle resolves.
+     * AuthorUnknownError when no handle resolves, and also lists active tasks
+     * nobody owns (legacy flat tasks without an author: unassigned work).
      */
     async listTasks(
         includeArchived: boolean = false,
@@ -907,12 +1010,25 @@ export class TaskManager implements TaskBackend {
     ): Promise<RulebookTask[]> {
         const author = filter ? this.filterAuthor(filter) : null;
         if (author !== null) {
+            const mine = filter !== undefined && 'mine' in filter;
             const all = await this.listTasks(includeArchived);
-            return all.filter((t) => t.author === author);
+            return all.filter((t) => t.author === author || (mine && !t.author && !t.archivedAt));
         }
         // Reading never creates tasks/ or archive/; a legacy archive still migrates.
         await this.migrateArchive();
+        return this.collectTasks(includeArchived);
+    }
 
+    /**
+     * Active tasks, strictly read-only: unlike listTasks it never migrates a
+     * legacy `tasks/archive` (for readers such as `rulebook continue`).
+     */
+    async readActiveTasks(): Promise<RulebookTask[]> {
+        return this.collectTasks(false);
+    }
+
+    /** Active (and, when asked, archived) tasks as they are on disk; writes nothing. */
+    private async collectTasks(includeArchived: boolean): Promise<RulebookTask[]> {
         const tasks: RulebookTask[] = [];
 
         // List active tasks
@@ -1089,6 +1205,8 @@ export class TaskManager implements TaskBackend {
         skipValidation: boolean = false,
         tailWaiver?: string
     ): Promise<void> {
+        // Refuses an id present in several folders before anything is written.
+        const taskPath = this.requireSoleTaskDir(taskId);
         const task = await this.loadTask(taskId);
         if (!task) {
             throw new Error(`Task ${taskId} not found`);
@@ -1120,7 +1238,7 @@ export class TaskManager implements TaskBackend {
                 );
             }
             if (tailWarning && tailWaiver) {
-                const tasksMdPath = join(this.requireTaskDir(taskId), 'tasks.md');
+                const tasksMdPath = join(taskPath, 'tasks.md');
                 try {
                     const current = readFileSync(tasksMdPath, 'utf-8');
                     await writeFileAsync(
@@ -1134,7 +1252,6 @@ export class TaskManager implements TaskBackend {
             }
         }
 
-        const taskPath = this.requireTaskDir(taskId);
         const archiveDate = new Date().toISOString().split('T')[0];
         const archiveName = `${archiveDate}-${taskId}`;
         const archiveTaskPath = this.resolveTaskDir(archiveName, this.archivePath);
@@ -1277,7 +1394,12 @@ export class TaskManager implements TaskBackend {
             // Team mode with a known handle: STATE.md is about my tasks only
             // (F-009); teammates' tasks are counted, not listed.
             const mine = this.isTeamMode() ? this.ownHandleForReads() : null;
-            const tasks = mine === null ? all : all.filter((t) => t.author === mine);
+            // Unowned legacy flat tasks are unassigned work: listed for everyone,
+            // after mine (so the active task is mine when I have one).
+            const tasks =
+                mine === null
+                    ? all
+                    : [...all.filter((t) => t.author === mine), ...all.filter((t) => !t.author)];
             const active =
                 tasks.find((t) => t.status === 'in-progress') ??
                 tasks.find((t) => t.status === 'pending') ??
@@ -1358,7 +1480,7 @@ export class TaskManager implements TaskBackend {
      * Delete a task permanently
      */
     async deleteTask(taskId: string): Promise<void> {
-        const taskPath = this.requireTaskDir(taskId);
+        const taskPath = this.requireSoleTaskDir(taskId);
 
         // Remove task directory recursively
         const { rmSync } = await import('fs');
@@ -1407,7 +1529,7 @@ export async function listTaskSummaries(
             }
             continue;
         }
-        const kind = classifyTopLevel(entry.name);
+        const kind = classifyTopLevel(tasksPath, entry.name);
         if (kind === 'legacy') {
             dirs.push({ id: entry.name, dir: join(tasksPath, entry.name), handle: null });
         } else if (kind === 'handle') {

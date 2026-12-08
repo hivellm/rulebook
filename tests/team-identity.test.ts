@@ -1,13 +1,17 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'fs';
+import { join } from 'path';
 import {
     AuthorUnknownError,
     clearIdentityCache,
+    gitConfigPath,
     resolveIdentity,
     setIdentity,
     slugifyHandle,
     validateHandle,
     type IdentityDeps,
 } from '../src/core/tasks/identity.js';
+import { fixtureDir, removeFixturesRootIfEmpty } from './helpers/fixtures-run.js';
 
 /** A fake `git` driven by a key → value map; unset keys throw like real git (exit 1). */
 function fakeGit(config: Record<string, string>, calls: string[][] = []): IdentityDeps['git'] {
@@ -144,12 +148,99 @@ describe('resolveIdentity', () => {
         expect(calls).toHaveLength(3);
     });
 
-    it('does not cache an unresolved identity (a handle set elsewhere is seen next call)', () => {
+    it('without a git config file, caches a miss too, for a short TTL', () => {
         const config: Record<string, string> = {};
-        const deps = { env: {}, git: fakeGit(config) };
+        const calls: string[][] = [];
+        let now = 1_000_000;
+        const deps = { env: {}, git: fakeGit(config, calls), now: () => now };
+        expect(gitConfigPath(ROOT)).toBeNull();
         expect(resolveIdentity(ROOT, deps).handle).toBeNull();
+        const spawned = calls.length;
+        expect(spawned).toBe(2); // rulebook.user, then user.name for the suggestion
         config['rulebook.user'] = 'carol';
+        now += 1000;
+        expect(resolveIdentity(ROOT, deps).handle).toBeNull(); // cached miss: no git
+        expect(calls).toHaveLength(spawned);
+        now += 10_000;
         expect(resolveIdentity(ROOT, deps)).toEqual({ handle: 'carol', source: 'git-config' });
+    });
+
+    it('RULEBOOK_USER is read on every call, whatever is cached', () => {
+        const deps = {
+            env: {} as Record<string, string>,
+            git: fakeGit({ 'rulebook.user': 'bob' }),
+        };
+        expect(resolveIdentity(ROOT, deps).handle).toBe('bob');
+        deps.env.RULEBOOK_USER = 'zed';
+        expect(resolveIdentity(ROOT, deps)).toEqual({ handle: 'zed', source: 'env' });
+        delete deps.env.RULEBOOK_USER;
+        expect(resolveIdentity(ROOT, deps).handle).toBe('bob');
+    });
+});
+
+describe('resolveIdentity cache with a repository git config', () => {
+    let repo: string;
+
+    beforeEach(() => {
+        repo = fixtureDir('team-identity');
+    });
+
+    afterEach(() => {
+        rmSync(repo, { recursive: true, force: true });
+    });
+
+    afterAll(removeFixturesRootIfEmpty);
+
+    /** Rewrite a git config file and move its mtime, as `git config <key> <value>` does. */
+    function touchConfig(path: string, content: string, mtime: Date): void {
+        writeFileSync(path, content);
+        utimesSync(path, mtime, mtime);
+    }
+
+    it('keeps a cached miss or hit until the .git/config file changes (no TTL)', () => {
+        const configFile = join(repo, '.git', 'config');
+        mkdirSync(join(repo, '.git'));
+        touchConfig(configFile, '[core]\n', new Date('2026-01-01T00:00:00Z'));
+        expect(gitConfigPath(join(repo, 'sub', 'dir'))).toBe(configFile);
+
+        const config: Record<string, string> = {};
+        const calls: string[][] = [];
+        let now = 0;
+        const deps = { env: {}, git: fakeGit(config, calls), now: () => now };
+        expect(resolveIdentity(repo, deps).handle).toBeNull();
+        const spawned = calls.length;
+        now += 60 * 60 * 1000; // an hour later, file unchanged: still cached
+        expect(resolveIdentity(repo, deps).handle).toBeNull();
+        expect(calls).toHaveLength(spawned);
+
+        // Another process runs `rulebook team whoami --set dana`.
+        config['rulebook.user'] = 'dana';
+        touchConfig(
+            configFile,
+            '[core]\n[rulebook]\n\tuser = dana\n',
+            new Date('2026-01-02T00:00:00Z')
+        );
+        expect(resolveIdentity(repo, deps)).toEqual({ handle: 'dana', source: 'git-config' });
+        const afterHit = calls.length;
+        expect(resolveIdentity(repo, deps).handle).toBe('dana');
+        expect(calls).toHaveLength(afterHit);
+    });
+
+    it('follows a .git file (worktree) to the shared config named by commondir', () => {
+        const common = join(repo, 'main', '.git');
+        const worktreeGitDir = join(common, 'worktrees', 'wt');
+        mkdirSync(worktreeGitDir, { recursive: true });
+        writeFileSync(join(worktreeGitDir, 'commondir'), '../..\n');
+        writeFileSync(join(common, 'config'), '[core]\n');
+        mkdirSync(join(repo, 'wt'));
+        writeFileSync(join(repo, 'wt', '.git'), `gitdir: ${worktreeGitDir}\n`);
+        expect(gitConfigPath(join(repo, 'wt'))).toBe(join(common, 'config'));
+
+        // A submodule-style pointer without commondir: the git dir holds the config.
+        mkdirSync(join(repo, 'modules', 'sub'), { recursive: true });
+        mkdirSync(join(repo, 'sub'));
+        writeFileSync(join(repo, 'sub', '.git'), 'gitdir: ../modules/sub\n');
+        expect(gitConfigPath(join(repo, 'sub'))).toBe(join(repo, 'modules', 'sub', 'config'));
     });
 });
 

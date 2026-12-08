@@ -1,8 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import {
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'fs';
 import { join, resolve } from 'path';
 import {
     TaskManager,
+    TaskMetadataWriteError,
     listTaskSummaries,
     renderTasks,
     type RulebookTask,
@@ -378,6 +387,77 @@ describe('team mode: id-based operations on a teammate task and a legacy task', 
     });
 });
 
+describe('team mode: the same id in several folders', () => {
+    beforeEach(() => {
+        setTeam(true);
+        writeTask(join(tasksDir, 'alice', 'phase1_dup'), { author: 'alice' });
+        writeTask(join(tasksDir, 'bob', 'phase1_dup'), { author: 'bob' });
+        writeTask(join(tasksDir, 'phase1_dup'));
+    });
+
+    const copies =
+        /Task phase1_dup exists in 3 folders \(tasks\/alice\/phase1_dup, tasks\/bob\/phase1_dup, tasks\/phase1_dup\)/;
+
+    it('delete, archive, move and reassign refuse and list every copy; nothing changes', async () => {
+        const tm = as('bob');
+        await expect(tm.deleteTask('phase1_dup')).rejects.toThrow(copies);
+        await expect(tm.archiveTask('phase1_dup', true)).rejects.toThrow(copies);
+        await expect(tm.moveTask('phase1_dup', 'carol')).rejects.toThrow(copies);
+        await expect(tm.moveTask('phase1_dup', null)).rejects.toThrow(copies);
+        for (const dir of ['alice', 'bob', '.']) {
+            expect(existsSync(join(tasksDir, dir, 'phase1_dup', 'proposal.md'))).toBe(true);
+        }
+        expect(readdirSync(join(rulebookDir, 'archive'))).toEqual([]);
+    });
+
+    it('reads still pick one, deterministically: mine, else handles by name, then flat', async () => {
+        expect(as('bob').findTaskDir('phase1_dup')).toBe(join(tasksDir, 'bob', 'phase1_dup'));
+        expect(as('carol').findTaskDir('phase1_dup')).toBe(join(tasksDir, 'alice', 'phase1_dup'));
+        expect((await as('bob').loadTask('phase1_dup'))?.author).toBe('bob');
+    });
+});
+
+describe('team mode: a merged-in legacy task without a phase prefix', () => {
+    beforeEach(() => {
+        setTeam(true);
+        // e.g. merged from a branch created before the prefix rule
+        writeTask(join(tasksDir, 'refactor-auth'));
+        mkdirSync(join(tasksDir, 'refactor-auth', 'specs', 'core'), { recursive: true });
+        writeTask(join(tasksDir, 'alice', 'phase1_a'), { author: 'alice' });
+    });
+
+    it('is a legacy flat task, never a handle folder', async () => {
+        const tm = as('alice');
+        expect(tm.listHandles()).toEqual(['alice']);
+        expect(byId(await tm.listTasks())).toEqual({ phase1_a: 'alice', 'refactor-auth': null });
+        expect(byId(await listTaskSummaries(projectDir))).toEqual({
+            phase1_a: 'alice',
+            'refactor-auth': null,
+        });
+        expect(tm.findTaskDir('refactor-auth')).toBe(join(tasksDir, 'refactor-auth'));
+        expect(tm.findTaskDir('specs')).toBeNull();
+        await expect(tm.deleteTask('specs')).rejects.toThrow('Task specs not found');
+        expect(existsSync(join(tasksDir, 'refactor-auth', 'specs', 'core'))).toBe(true);
+
+        await tm.updateReadme();
+        expect(existsSync(join(tasksDir, 'refactor-auth', 'README.md'))).toBe(false);
+        expect(readFileSync(join(tasksDir, 'README.md'), 'utf-8')).toContain(
+            '- [refactor-auth](refactor-auth/)'
+        );
+    });
+
+    it('shows up in the "mine" view as unassigned work', async () => {
+        const mine = await as('alice').listTasks(false, { mine: true });
+        expect(byId(mine)).toEqual({ phase1_a: 'alice', 'refactor-auth': null });
+    });
+
+    it('moves into a handle folder like any legacy task', async () => {
+        const dest = await as('alice').moveTask('refactor-auth', 'alice');
+        expect(dest).toBe(join(tasksDir, 'alice', 'refactor-auth'));
+        expect(readMetadata(dest).author).toBe('alice');
+    });
+});
+
 describe('moveTask', () => {
     beforeEach(() => setTeam(true));
 
@@ -402,6 +482,10 @@ describe('moveTask', () => {
         const meta = readMetadata(dest);
         expect(meta.author).toBe('bob');
         expect(meta.createdBy).toBe('alice');
+        // A move between handle folders (reassign) is recorded.
+        expect(meta.reassigned).toEqual([
+            { from: 'alice', to: 'bob', at: expect.any(String) as string },
+        ]);
         expect(meta.blockedBy).toEqual(['phase0_dep']);
         expect(meta.status).toBe('blocked');
         expect((meta.questions as Array<{ id: string }>).map((x) => x.id)).toEqual([q.id]);
@@ -427,17 +511,51 @@ describe('moveTask', () => {
         const dest = await as(null).moveTask('phase0_bare', 'dave');
         const meta = readMetadata(dest);
         expect(meta.author).toBe('dave');
+        expect(meta.createdBy).toBe('dave');
+        expect(meta.reassigned).toBeUndefined();
         expect(meta.status).toBe('pending');
         expect(typeof meta.createdAt).toBe('string');
+    });
+
+    it('keeps an existing createdBy and appends to the reassign history', async () => {
+        writeTask(join(tasksDir, 'alice', 'phase1_hist'), {
+            author: 'alice',
+            createdBy: 'zed',
+            reassigned: [{ from: 'zed', to: 'alice', at: '2026-01-01T00:00:00.000Z' }],
+        });
+        const dest = await as('alice').moveTask('phase1_hist', 'bob');
+        const meta = readMetadata(dest);
+        expect(meta.createdBy).toBe('zed');
+        expect(meta.reassigned).toEqual([
+            { from: 'zed', to: 'alice', at: '2026-01-01T00:00:00.000Z' },
+            { from: 'alice', to: 'bob', at: expect.any(String) as string },
+        ]);
+    });
+
+    it('a metadata write failure after the move is reported as such, the folder moved', async () => {
+        writeTask(join(tasksDir, 'phase0_meta'));
+        const rename = (from: string, to: string): void => {
+            renameSync(from, to);
+            mkdirSync(join(to, '.metadata.json')); // the metadata write now fails
+        };
+        const err = await as(null)
+            .moveTask('phase0_meta', 'dave', rename)
+            .catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(TaskMetadataWriteError);
+        expect((err as TaskMetadataWriteError).target).toBe(join(tasksDir, 'dave', 'phase0_meta'));
+        expect((err as Error).message).toMatch(/moved to .*could not be written/);
+        expect(existsSync(join(tasksDir, 'dave', 'phase0_meta', 'proposal.md'))).toBe(true);
     });
 
     it('refuses a target clash and leaves both folders alone', async () => {
         await as('alice').createTask('phase1_clash', CONTENT);
         mkdirSync(join(tasksDir, 'bob', 'phase1_clash'), { recursive: true });
+        // The target already holds the id, so the id has two copies: refused, both listed.
         await expect(as('alice').moveTask('phase1_clash', 'bob')).rejects.toThrow(
-            /Cannot move task phase1_clash: .* already exists/
+            /Task phase1_clash exists in 2 folders \(tasks\/alice\/phase1_clash, tasks\/bob\/phase1_clash\)/
         );
         expect(existsSync(join(tasksDir, 'alice', 'phase1_clash', 'proposal.md'))).toBe(true);
+        expect(existsSync(join(tasksDir, 'bob', 'phase1_clash'))).toBe(true);
     });
 
     it('refuses an invalid target handle and an unknown task', async () => {

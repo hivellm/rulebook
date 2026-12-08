@@ -240,7 +240,8 @@ export async function taskListCommand(
             } else if (!authorOptions.all) {
                 const me = (await backend.currentAuthor?.()) ?? null;
                 if (me) {
-                    filter = { author: me };
+                    // `mine` also lists unowned legacy flat tasks (unassigned work).
+                    filter = { mine: true };
                     scope = ` — yours (${me}); --all for everyone's`;
                 } else {
                     console.log(

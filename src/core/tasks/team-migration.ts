@@ -22,7 +22,7 @@ import {
 } from 'fs';
 import { join, relative, sep } from 'path';
 import { slugifyHandle, validateHandle } from './identity.js';
-import type { TaskManager } from './task-manager.js';
+import { TaskMetadataWriteError, type TaskManager } from './task-manager.js';
 
 /** Oldest rulebook that reads the per-author layout; stored as `tasks.team.minVersion`. */
 export const TEAM_MIN_VERSION = '7.6.0';
@@ -31,9 +31,10 @@ const TASKS_DIR = 'tasks';
 const ARCHIVE_DIR = 'archive';
 const CONFIG_FILE = 'rulebook.json';
 const README_FILE = 'README.md';
+const METADATA_FILE = '.metadata.json';
 const PHASE_PREFIX_REGEX = /^phase\d+[a-z]?_/;
 /** A top-level folder holding one of these is a task, not a handle folder. */
-const TASK_MARKERS = ['proposal.md', 'tasks.md', '.metadata.json'];
+const TASK_MARKERS = ['proposal.md', 'tasks.md', METADATA_FILE];
 const GIT_TIMEOUT_MS = 15000;
 
 /**
@@ -224,17 +225,32 @@ function trackedPrefixes(
     return out;
 }
 
+/** Who runs the migration: my handle and my git `user.name` / `user.email`. */
+export interface MigrationSelf {
+    handle: string | null;
+    name: string | null;
+    email: string | null;
+}
+
 /**
- * The git author who added `<task>/proposal.md`, slugified to a handle; null
- * when git does not know the file or the name gives no valid handle.
+ * The git author who added `<task>/proposal.md`, as a handle: my handle when
+ * that author is me (same name as my git `user.name`, or same email as my
+ * `user.email`; so a handle chosen with `whoami --set` wins over the
+ * slugified name), else the author name slugified. Null when git does not
+ * know the file or the name gives no valid handle.
  */
-export function inferCreator(projectRoot: string, taskDir: string, git: GitRunner): string | null {
+export function inferCreator(
+    projectRoot: string,
+    taskDir: string,
+    git: GitRunner,
+    self: MigrationSelf | null = null
+): string | null {
     let out: string;
     try {
         out = git([
             'log',
             '--diff-filter=A',
-            '--format=%an',
+            '--format=%an%x00%ae',
             '--',
             gitPath(projectRoot, join(taskDir, 'proposal.md')),
         ]);
@@ -246,11 +262,53 @@ export function inferCreator(projectRoot: string, taskDir: string, git: GitRunne
         .map((l) => l.trim())
         .filter(Boolean);
     const oldest = authors[authors.length - 1];
-    return oldest ? slugifyHandle(oldest) : null;
+    if (!oldest) return null;
+    const [name = '', email = ''] = oldest.split('\0').map((part) => part.trim());
+    if (
+        self?.handle &&
+        ((self.name !== null && name === self.name) ||
+            (self.email !== null &&
+                email !== '' &&
+                email.toLowerCase() === self.email.toLowerCase()))
+    ) {
+        return self.handle;
+    }
+    return name ? slugifyHandle(name) : null;
+}
+
+/** My git `user.name` and `user.email` (null when unset or git fails). */
+function readSelf(handle: string | null, git: GitRunner): MigrationSelf {
+    const read = (key: string): string | null => {
+        try {
+            return git(['config', '--get', key]).trim() || null;
+        } catch {
+            return null;
+        }
+    };
+    return { handle, name: read('user.name'), email: read('user.email') };
+}
+
+/**
+ * The author recorded in a flat task's `.metadata.json` (`author`, else
+ * `createdBy`) when it is a valid handle; null without one. A task moved back
+ * flat by `team disable` keeps its author there, so re-enabling restores it.
+ */
+function metadataAuthor(taskDir: string): string | null {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(readFileSync(join(taskDir, METADATA_FILE), 'utf-8'));
+    } catch {
+        return null;
+    }
+    const meta = asRecord(parsed);
+    for (const value of [meta.author, meta.createdBy]) {
+        if (typeof value === 'string' && validateHandle(value).valid) return value;
+    }
+    return null;
 }
 
 /** Where a planned handle came from. */
-export type PlanSource = 'assign' | 'git' | 'me';
+export type PlanSource = 'assign' | 'metadata' | 'git' | 'me';
 
 export interface PlanEntry {
     id: string;
@@ -272,17 +330,18 @@ export interface PlanInput {
     rulebookDir: string;
     /** Handle of whoever runs the migration (fallback author); null when unknown. */
     me: string | null;
-    /** `--assign <id>=<handle>` overrides. */
-    assign?: Readonly<Record<string, string>>;
-    /** Team mode already on: flat tasks without a phase prefix read as handle folders. */
-    teamMode: boolean;
+    /** `--assign <id>=<handle>` overrides (see parseAssignments). */
+    assign?: ReadonlyMap<string, string>;
     /** null when the project is not a git repository. */
     git: GitRunner | null;
 }
 
-/** Parse `--assign id=handle` values; throws on a malformed one. */
-export function parseAssignments(values: readonly string[] = []): Record<string, string> {
-    const out: Record<string, string> = {};
+/**
+ * Parse `--assign id=handle` values into a Map (so a task named `toString`
+ * or `constructor` never reads a prototype key); throws on a malformed one.
+ */
+export function parseAssignments(values: readonly string[] = []): Map<string, string> {
+    const out = new Map<string, string>();
     for (const value of values) {
         const eq = value.indexOf('=');
         const id = value.slice(0, eq).trim();
@@ -290,27 +349,29 @@ export function parseAssignments(values: readonly string[] = []): Record<string,
         if (eq <= 0 || !id || !handle) {
             throw new Error(`--assign "${value}" must be <task-id>=<handle>`);
         }
-        out[id] = handle;
+        out.set(id, handle);
     }
     return out;
 }
 
 /**
  * Plan the move of every flat task to `tasks/<handle>/<id>/`. The handle is
- * the `--assign` override, else the git creator of the task's `proposal.md`,
+ * the `--assign` override, else the author recorded in the task's metadata
+ * (`author`, else `createdBy`), else the git creator of its `proposal.md`,
  * else `me`. Anything that would make a move fail or lose a task is a
  * blocking problem: a bad handle, an `--assign` for no flat task, an id that
- * already exists in a handle folder, a task named like a target handle, an
- * unknown fallback author, and (mode on) a flat task without a phase prefix.
+ * already exists in a handle folder, a task or another top-level folder whose
+ * name equals a target handle ignoring case (Windows and macOS would merge
+ * them), and an unknown fallback author.
  */
 export function planTeamMigration(input: PlanInput): MigrationPlan {
     const tasksPath = join(input.projectRoot, input.rulebookDir, TASKS_DIR);
-    const assign = input.assign ?? {};
+    const assign: ReadonlyMap<string, string> = input.assign ?? new Map<string, string>();
     const flats = listFlatTasks(tasksPath);
     const problems: string[] = [];
 
     const flatIds = new Set(flats.map((t) => t.id));
-    for (const [id, handle] of Object.entries(assign)) {
+    for (const [id, handle] of assign) {
         if (!flatIds.has(id)) problems.push(`--assign ${id}=${handle}: no flat task "${id}"`);
         const check = validateHandle(handle);
         if (!check.valid) problems.push(`--assign ${id}=${handle}: ${check.error}`);
@@ -319,21 +380,22 @@ export function planTeamMigration(input: PlanInput): MigrationPlan {
     const tracked = trackedPrefixes(input.projectRoot, tasksPath, input.git);
     const nested = listNestedTasks(tasksPath);
     const entries: PlanEntry[] = [];
+    let self: MigrationSelf | null = null;
     for (const task of flats) {
-        if (input.teamMode && !task.prefixed) {
-            problems.push(
-                `tasks/${task.id} has no phase prefix, so team mode reads it as a handle folder; move it by hand (git mv tasks/${task.id} tasks/<handle>/${task.id})`
-            );
-            continue;
-        }
         const isTracked = tracked.has(task.id);
         let handle: string | null = null;
         let source: PlanSource = 'me';
-        if (assign[task.id] !== undefined) {
-            handle = assign[task.id];
+        const assigned = assign.get(task.id);
+        const recorded = metadataAuthor(join(tasksPath, task.id));
+        if (assigned !== undefined) {
+            handle = assigned;
             source = 'assign';
+        } else if (recorded) {
+            handle = recorded;
+            source = 'metadata';
         } else if (input.git && isTracked) {
-            handle = inferCreator(input.projectRoot, join(tasksPath, task.id), input.git);
+            self ??= readSelf(input.me, input.git);
+            handle = inferCreator(input.projectRoot, join(tasksPath, task.id), input.git, self);
             if (handle) source = 'git';
         }
         if (!handle) {
@@ -362,16 +424,35 @@ export function planTeamMigration(input: PlanInput): MigrationPlan {
         });
     }
 
-    const handles = new Set(entries.map((e) => e.handle));
+    // Case-insensitive: on Windows and macOS `tasks/Bob` and `tasks/bob` are
+    // one folder, so a move into "bob" would land inside it.
+    const handles = new Set(entries.map((e) => e.handle.toLowerCase()));
+    const flatLower = new Set(flats.map((t) => t.id.toLowerCase()));
     for (const task of flats) {
-        if (handles.has(task.id)) {
+        if (handles.has(task.id.toLowerCase())) {
             problems.push(
-                `tasks/${task.id} is a task named like the target handle "${task.id}"; give the tasks going to "${task.id}" another handle (--assign) or rename the task first`
+                `tasks/${task.id} is a task named like the target handle "${task.id.toLowerCase()}"; give the tasks going to "${task.id.toLowerCase()}" another handle (--assign) or rename the task first`
+            );
+        }
+    }
+    for (const name of topLevelFolders(tasksPath)) {
+        const lower = name.toLowerCase();
+        if (name !== lower && handles.has(lower) && !flatLower.has(lower)) {
+            problems.push(
+                `tasks/${name} differs from the target handle "${lower}" only in case (one folder on Windows and macOS); rename it to "${lower}" or give those tasks another handle`
             );
         }
     }
 
     return { entries, problems };
+}
+
+/** Names of the folders directly under `tasks/`. */
+function topLevelFolders(tasksPath: string): string[] {
+    if (!isDir(tasksPath)) return [];
+    return readdirSync(tasksPath, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name);
 }
 
 /** The `rename` passed to `moveTask`: `git mv` for tracked folders, else a plain rename. */
@@ -403,7 +484,8 @@ export class TeamMigrationError extends Error {
  * the move is staged as a rename. Refuses a plan with problems. Does not
  * touch the config or regenerate README/STATE. On a failure, throws
  * TeamMigrationError naming what already moved; the rest stay flat, so
- * running the migration again picks them up.
+ * running the migration again picks them up. A task whose folder moved but
+ * whose metadata could not be written counts as moved, and the error says so.
  */
 export async function applyTeamMigration(
     tm: TaskManager,
@@ -419,6 +501,13 @@ export async function applyTeamMigration(
         try {
             await tm.moveTask(entry.id, entry.handle, mover(projectRoot, entry.tracked, git));
         } catch (err) {
+            if (err instanceof TaskMetadataWriteError) {
+                done.push(entry.id);
+                throw new TeamMigrationError(
+                    `Stopped after ${entry.id} (${done.length} of ${plan.entries.length} moved): ${err.message}`,
+                    done
+                );
+            }
             throw new TeamMigrationError(
                 `Stopped at ${entry.id} (${done.length} of ${plan.entries.length} moved): ${
                     err instanceof Error ? err.message : String(err)

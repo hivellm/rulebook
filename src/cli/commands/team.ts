@@ -214,7 +214,12 @@ async function resolveMyHandle(
     return handle;
 }
 
-const SOURCE_LABEL = { assign: '--assign', git: 'git creator', me: 'you (fallback)' } as const;
+const SOURCE_LABEL = {
+    assign: '--assign',
+    metadata: 'recorded author',
+    git: 'git creator',
+    me: 'you (fallback)',
+} as const;
 
 /** Print the enable plan as a table (task, handle, source) plus its problems. */
 function printPlan(plan: MigrationPlan): void {
@@ -286,9 +291,9 @@ export interface TeamEnableOptions {
 
 /**
  * `rulebook team enable`: guard against uncommitted task changes, resolve my
- * handle, plan each flat task's author (--assign, git creator, me), print the
- * plan, confirm, move (git mv when tracked), turn `tasks.team` on and print
- * the rollout steps. Rerunning with the mode on and nothing flat is a no-op.
+ * handle, plan each flat task's author (--assign, recorded author, git
+ * creator, me), print the plan, confirm, move (git mv when tracked), turn
+ * `tasks.team` on and print the rollout steps. Rerunning with the mode on and nothing flat is a no-op.
  */
 export async function teamEnableCommand(
     options: TeamEnableOptions = {},
@@ -308,7 +313,6 @@ export async function teamEnableCommand(
             rulebookDir: ctx.rulebookDir,
             me,
             assign,
-            teamMode,
             git,
         });
 
@@ -598,7 +602,8 @@ function insideGitRepo(dir: string): boolean {
  * - `tasks.team` absent and 2+ git authors under `tasks/` → one hint line
  *   (one git call, none outside a git repo);
  * - mode on with legacy flat tasks → list them; `yes` moves them to their
- *   inferred author, a TTY asks first, anything else only lists;
+ *   inferred author, a TTY asks first, anything else only lists; uncommitted
+ *   changes under `tasks/` stop the move (listed, nothing moved);
  * - mode explicitly off, or on and clean → silent.
  */
 export async function teamUpdateStep(
@@ -660,19 +665,24 @@ export async function teamUpdateStep(
         return;
     }
 
-    const git =
-        deps.git === undefined
-            ? insideGitRepo(projectRoot)
-                ? createGitRunner(projectRoot)
-                : null
-            : deps.git;
+    // Same guard as `team enable`: never move folders over uncommitted changes.
+    const { git, dirty } = guardCleanTree(ctx, {
+        ...deps,
+        git:
+            deps.git === undefined
+                ? insideGitRepo(projectRoot)
+                    ? createGitRunner(projectRoot)
+                    : null
+                : deps.git,
+    });
+    if (stopOnDirty(ctx, dirty, false)) return;
     let me: string | null = null;
     try {
         me = resolveIdentity(projectRoot, deps.identity).handle;
     } catch {
         // an invalid handle reads as unknown: tasks git cannot attribute become problems
     }
-    const plan = planTeamMigration({ projectRoot, rulebookDir, me, teamMode: true, git });
+    const plan = planTeamMigration({ projectRoot, rulebookDir, me, git });
     printPlan(plan);
     if (plan.problems.length > 0) {
         console.log(chalk.gray('  Fix them, then run: rulebook team enable'));

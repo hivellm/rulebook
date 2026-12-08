@@ -10,13 +10,16 @@
  *    user.name`, which is offered for confirmation and never used silently.
  *
  * The handle never goes into `rulebook.json` (committed, so it would be the
- * same for every clone). Resolved identities are cached per process and per
- * project root; an unresolved one is not, so a handle saved by another process
- * (`rulebook team whoami --set`) is picked up on the next call.
+ * same for every clone). What git gives (a handle, or none) is cached per
+ * process and per project root until the repository's git config file
+ * changes, so a handle saved by another process (`rulebook team whoami --set`)
+ * is picked up on the next call; when that file cannot be found, the entry
+ * lives NO_CONFIG_TTL_MS. `RULEBOOK_USER` is read on every call.
  */
 
 import { execFileSync } from 'child_process';
-import { resolve } from 'path';
+import { readFileSync, statSync } from 'fs';
+import { dirname, join, resolve } from 'path';
 
 /** Same rule as TaskManager's phase prefix: a handle must never look like a task id. */
 const PHASE_PREFIX_REGEX = /^phase\d+[a-z]?_/;
@@ -24,6 +27,8 @@ const HANDLE_REGEX = /^[a-z0-9][a-z0-9-]{0,38}$/;
 const HANDLE_MAX_LENGTH = 39;
 const RESERVED_HANDLES = ['archive', 'readme'];
 const GIT_TIMEOUT_MS = 2000;
+/** Lifetime of a cached identity when the repository's git config file is not found. */
+const NO_CONFIG_TTL_MS = 5000;
 
 /** Environment variable that overrides every other identity source. */
 export const RULEBOOK_USER_ENV = 'RULEBOOK_USER';
@@ -88,13 +93,77 @@ export type ResolvedIdentity =
 export interface IdentityDeps {
     env?: Readonly<Record<string, string | undefined>>;
     git?: (args: string[]) => string;
+    /** Clock for the cache lifetime (ms); defaults to `Date.now`. */
+    now?: () => number;
 }
 
-const cache = new Map<string, { handle: string; source: IdentitySource }>();
+interface CacheEntry {
+    identity: ResolvedIdentity;
+    /** Fingerprint of the repo's git config file when cached; null = not found (TTL applies). */
+    stamp: string | null;
+    at: number;
+}
+
+const cache = new Map<string, CacheEntry>();
 
 /** Forget every cached identity (tests, or after the handle changes). */
 export function clearIdentityCache(): void {
     cache.clear();
+}
+
+/**
+ * The config file of the git repository holding `projectRoot`, found without
+ * running git: walks up to the nearest `.git`. A `.git` folder holds `config`;
+ * a `.git` file (worktree, submodule) points at the git dir with `gitdir:`,
+ * and a worktree's `commondir` names the shared dir that holds the config.
+ * Null when no repository is found.
+ */
+export function gitConfigPath(projectRoot: string): string | null {
+    let current = resolve(projectRoot);
+    while (true) {
+        const dotGit = join(current, '.git');
+        try {
+            const stats = statSync(dotGit);
+            if (stats.isDirectory()) return join(dotGit, 'config');
+            if (stats.isFile()) return configFromGitFile(dotGit, current);
+        } catch {
+            // no .git here: keep walking up
+        }
+        const parent = dirname(current);
+        if (parent === current) return null;
+        current = parent;
+    }
+}
+
+function configFromGitFile(dotGit: string, dir: string): string | null {
+    let gitDir: string;
+    try {
+        const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf-8'));
+        if (!match) return null;
+        gitDir = resolve(dir, match[1].trim());
+    } catch {
+        return null;
+    }
+    try {
+        return join(
+            resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf-8').trim()),
+            'config'
+        );
+    } catch {
+        return join(gitDir, 'config'); // not a worktree: the git dir holds the config
+    }
+}
+
+/** Path, mtime, size and inode of the repo's git config file; null when there is none. */
+function configStamp(projectRoot: string): string | null {
+    const path = gitConfigPath(projectRoot);
+    if (!path) return null;
+    try {
+        const stats = statSync(path);
+        return `${path}|${stats.mtimeMs}|${stats.size}|${stats.ino}`;
+    } catch {
+        return null;
+    }
 }
 
 function defaultGit(projectRoot: string): (args: string[]) => string {
@@ -122,25 +191,33 @@ function readGit(git: (args: string[]) => string, args: string[]): string | null
  * `{ handle: null, suggested }`.
  */
 export function resolveIdentity(projectRoot: string, deps: IdentityDeps = {}): ResolvedIdentity {
-    const key = resolve(projectRoot);
-    const cached = cache.get(key);
-    if (cached) return { ...cached };
-
     const env = deps.env ?? process.env;
-    const git = deps.git ?? defaultGit(projectRoot);
-
     const fromEnv = env[RULEBOOK_USER_ENV]?.trim();
     if (fromEnv) {
         const check = validateHandle(fromEnv);
         if (!check.valid) {
             throw new Error(`${RULEBOOK_USER_ENV} is not a valid handle: ${check.error}`);
         }
-        const identity = { handle: fromEnv, source: 'env' as const };
-        cache.set(key, identity);
-        return { ...identity };
+        return { handle: fromEnv, source: 'env' };
     }
 
+    // From here on the answer depends only on git config: cache it (a miss
+    // too) until the repo's config file changes, or for a short TTL without one.
+    const key = resolve(projectRoot);
+    const now = (deps.now ?? Date.now)();
+    const stamp = configStamp(projectRoot);
+    const cached = cache.get(key);
+    if (
+        cached &&
+        cached.stamp === stamp &&
+        (stamp !== null || now - cached.at < NO_CONFIG_TTL_MS)
+    ) {
+        return { ...cached.identity };
+    }
+
+    const git = deps.git ?? defaultGit(projectRoot);
     const fromGit = readGit(git, ['config', '--get', RULEBOOK_USER_GIT_KEY]);
+    let identity: ResolvedIdentity;
     if (fromGit) {
         const check = validateHandle(fromGit);
         if (!check.valid) {
@@ -148,13 +225,13 @@ export function resolveIdentity(projectRoot: string, deps: IdentityDeps = {}): R
                 `git config ${RULEBOOK_USER_GIT_KEY} is not a valid handle: ${check.error}`
             );
         }
-        const identity = { handle: fromGit, source: 'git-config' as const };
-        cache.set(key, identity);
-        return { ...identity };
+        identity = { handle: fromGit, source: 'git-config' };
+    } else {
+        const userName = readGit(git, ['config', '--get', 'user.name']);
+        identity = { handle: null, suggested: userName ? slugifyHandle(userName) : null };
     }
-
-    const userName = readGit(git, ['config', '--get', 'user.name']);
-    return { handle: null, suggested: userName ? slugifyHandle(userName) : null };
+    cache.set(key, { identity, stamp, at: now });
+    return { ...identity };
 }
 
 /**

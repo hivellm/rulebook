@@ -2,6 +2,7 @@ import { execSync } from 'child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { basename, join } from 'path';
+import { listTaskDirs, type TaskDir } from './task-dirs';
 
 // better-sqlite3 is a native module — require at runtime with graceful fallback
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -85,64 +86,6 @@ export interface MemorySearchResult {
     title: string;
     type: string;
     score: number;
-}
-
-/** Same rules as the CLI (src/core/tasks/identity.ts, task-manager.ts). */
-const PHASE_PREFIX = /^phased+[a-z]?_/;
-const HANDLE = /^[a-z0-9][a-z0-9-]{0,38}$/;
-const RESERVED_HANDLES = ['archive', 'readme'];
-
-function isDir(path: string): boolean {
-    try {
-        return statSync(path).isDirectory();
-    } catch {
-        return false;
-    }
-}
-
-/** True when `.rulebook/rulebook.json` has `tasks.team.enabled === true`. */
-function isTeamMode(root: string): boolean {
-    try {
-        const config = JSON.parse(readFileSync(join(root, '.rulebook', 'rulebook.json'), 'utf-8'));
-        return config?.tasks?.team?.enabled === true;
-    } catch {
-        return false;
-    }
-}
-
-/** A task folder found under `.rulebook/tasks/`; `handle` is null for a flat task. */
-interface TaskDir {
-    id: string;
-    dir: string;
-    handle: string | null;
-}
-
-/**
- * Every active task folder of one workspace root. Mode off: each top-level
- * folder except `archive`. Team mode reads two levels: a phase-prefixed
- * top-level folder is a legacy flat task, a valid handle folder holds that
- * author's tasks, anything else is skipped.
- */
-function listTaskDirs(root: string): TaskDir[] {
-    const tasksDir = join(root, '.rulebook', 'tasks');
-    if (!existsSync(tasksDir)) return [];
-    const team = isTeamMode(root);
-    const out: TaskDir[] = [];
-    for (const entry of readdirSync(tasksDir)) {
-        const dir = join(tasksDir, entry);
-        if (entry === 'archive' || !isDir(dir)) continue;
-        if (!team || PHASE_PREFIX.test(entry)) {
-            out.push({ id: entry, dir, handle: null });
-        } else if (HANDLE.test(entry) && !RESERVED_HANDLES.includes(entry)) {
-            for (const child of readdirSync(dir)) {
-                const childDir = join(dir, child);
-                if (!child.startsWith('.') && isDir(childDir)) {
-                    out.push({ id: child, dir: childDir, handle: entry });
-                }
-            }
-        }
-    }
-    return out;
 }
 
 /** Author from the task's metadata, else the handle folder it sits in. */

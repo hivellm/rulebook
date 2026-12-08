@@ -191,7 +191,8 @@ rulebook task list               # Your tasks; --all or --author <handle> for th
 - Your handle comes from `RULEBOOK_USER` or `git config rulebook.user`. When
   neither is set, the agent gets an `author-unknown` answer with a suggested
   handle, asks you which one to use, and saves it, so it asks only once per clone.
-- `list`, `session start` and `.rulebook/STATE.md` show your tasks. Working on
+- `list`, `session start` and `.rulebook/STATE.md` show your tasks (plus
+  legacy tasks nobody owns yet). Working on
   a teammate's task is allowed, and `rulebook task reassign <id> <handle>`
   hands one over.
 - `rulebook update` never migrates on its own. It suggests team mode when
@@ -455,7 +456,7 @@ rulebook task answer <task-id>   # Answer one (interactive form; or pass <questi
 
 # Team mode (opt-in, v7.6)
 rulebook team enable [--dry-run] [--yes] [--assign <id>=<handle>]   # Switch on + migrate existing tasks
-rulebook team disable            # Move tasks back to the flat layout
+rulebook team disable [--dry-run] [--yes]   # Move tasks back to the flat layout
 rulebook team whoami [--set <handle>]   # Show or set your handle (local git config)
 rulebook team status             # Mode, your handle, tasks per developer
 

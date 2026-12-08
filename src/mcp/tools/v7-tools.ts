@@ -270,7 +270,11 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                                 id: t.id,
                                 title: t.title,
                                 status: t.status,
-                                ...(scoped.team && t.author ? { author: t.author } : {}),
+                                ...(scoped.team
+                                    ? t.author
+                                        ? { author: t.author }
+                                        : { unassigned: true }
+                                    : {}),
                                 updatedAt: t.updatedAt,
                                 openQuestions: openQuestions(t.questions).length,
                             })),

@@ -28,10 +28,14 @@ function writeTask(dir: string): void {
     writeFileSync(join(dir, 'tasks.md'), renderTasks(['Step']));
 }
 
-/** git double: `log` prints `authors` (one per line), `ls-files` lists `tracked`. */
-function fakeGit(authors: string[], tracked: string[] = []): GitRunner {
+/**
+ * git double: `log` prints `authors` (one per line), `ls-files` lists
+ * `tracked`, `status` prints `status` (uncommitted changes under tasks/).
+ */
+function fakeGit(authors: string[], tracked: string[] = [], status = ''): GitRunner {
     return (args) => {
         gitCalls.push(args);
+        if (args[0] === 'status') return status;
         if (args[0] === 'ls-files') return tracked.join('\0');
         if (args[0] === 'log') return authors.join('\n');
         throw new Error(`unexpected git ${args.join(' ')}`);
@@ -161,6 +165,15 @@ describe('rulebook update: legacy flat tasks with the mode on', () => {
         ).toBe('jane-doe');
         expect(gitCalls.some((c) => c[0] === 'mv')).toBe(true);
         expect(text()).toMatch(/Moved 1 task\(s\)/);
+    });
+
+    it('--yes refuses while tasks/ has uncommitted changes, listing them, moving nothing', async () => {
+        const git = fakeGit([], [], '?? .rulebook/tasks/phase1_stray/');
+        await teamUpdateStep(projectDir, '.rulebook', { yes: true }, deps({ git }));
+        expect(text()).toMatch(/uncommitted changes/);
+        expect(text()).toMatch(/\?\? \.rulebook\/tasks\/phase1_stray\//);
+        expect(existsSync(join(tasksDir, 'phase1_stray', 'proposal.md'))).toBe(true);
+        expect(gitCalls.some((c) => c[0] === 'mv' || c[0] === 'ls-files')).toBe(false);
     });
 
     it('on a terminal asks first; a no leaves them in place', async () => {

@@ -64,15 +64,25 @@ Preview the plan. Nothing is moved:
 rulebook team enable --dry-run
 ```
 
-The plan is a table of each existing task and the handle it will move to.
-The handle is taken from the git author who created the task's `proposal.md`.
-Tasks git cannot attribute (never committed) go to whoever runs the command.
+The plan is a table of each existing task, the handle it will move to and
+where that handle came from, first match wins:
+
+1. `--assign` (below);
+2. the author recorded in the task's metadata (`author`, else `createdBy`).
+   A task moved back by `rulebook team disable` keeps it, so enabling again
+   returns every task to its owner;
+3. the git author who created the task's `proposal.md`. When that author is
+   you (same git `user.name` or `user.email`), your handle is used, not a
+   slug of your name;
+4. whoever runs the command (tasks git cannot attribute, e.g. never committed).
+
 An old task whose folder name has no `phase<N>_` prefix and looks like a
-handle (e.g. `cleanup`) is flagged: team mode would read it as a handle
-folder, so it moves in the same run. If anything in the plan cannot move
-safely (a bad handle, an id that already exists in a handle folder), the
-plan lists the problems and nothing moves. Fix any wrong guess with
-`--assign`:
+handle (e.g. `cleanup`) is flagged; it moves in the same run. If anything in
+the plan cannot move safely (a bad handle, an id that already exists in a
+handle folder, a task or folder named like a target handle — compared
+ignoring case, since Windows and macOS treat `Bob` and `bob` as one
+folder), the plan lists the problems and nothing moves. Fix any wrong guess
+with `--assign`:
 
 ```bash
 rulebook team enable --assign phase3_add-auth=jane-doe --assign phase4_cache=ravi
@@ -133,18 +143,32 @@ rulebook task list --author ravi       # one teammate's
 rulebook team status                   # mode, your handle, tasks per handle
 ```
 
+"Your tasks" also include legacy flat tasks nobody owns (no recorded
+author): they are unassigned work, so everyone sees them. The CLI shows `-`
+in their Author column and the MCP list marks them `unassigned: true`.
+
 Through the MCP tool, `rulebook_task {action:"list"}` shows your tasks too.
 Agents ask for everyone's (`author:"all"`) only when you ask them to. Until
 you set a handle, the list shows everyone's tasks with a hint to set one.
 
-Your session start and `.rulebook/STATE.md` list your tasks (the active task
-is your first in-progress one) and only count your teammates'. Each handle
+Your session start and `.rulebook/STATE.md` list your tasks and the
+unassigned legacy ones (the active task is your first in-progress one) and
+only count your teammates'. Each handle
 folder has its own index, `.rulebook/tasks/<handle>/README.md`; the root
 `.rulebook/tasks/README.md` just links them (plus any legacy flat tasks), with
 no counts, so it no longer conflicts when two people change tasks at once.
 
 New tasks always go into your own folder, `.rulebook/tasks/<your-handle>/`.
 Everything else (create, validate, update, archive) works as before.
+
+A top-level folder of `.rulebook/tasks/` that holds `proposal.md`,
+`tasks.md` or `.metadata.json` is always a task (a legacy flat one), never a
+handle folder, even without a `phase<N>_` prefix, so a pre-prefix task merged
+in from an old branch stays a task.
+
+If a merge leaves the same task id in more than one folder, reads pick one
+(yours first), but `delete`, `archive` and `reassign` refuse and list every
+copy: keep one copy by hand, then retry.
 
 ## Picking up a teammate's task
 
@@ -159,8 +183,9 @@ rulebook task reassign phase4_cache jane-doe
 ```
 
 This moves the folder to the new handle and records the new `author` in the
-task's metadata. Commit it like any other change. It only works with team mode
-on.
+task's metadata, keeping `createdBy` and appending `{ from, to, at }` to a
+`reassigned` history. Commit it like any other change. It only works with
+team mode on.
 
 ## Keeping the layout clean
 
@@ -172,7 +197,9 @@ on.
 - **Mode on, flat tasks found** (for example, created by someone still on an
   old version) — it lists them and offers to move them to their inferred
   author (same plan as `enable`). `rulebook update --yes` moves them without
-  asking; without a terminal and without `--yes` it only lists them.
+  asking; without a terminal and without `--yes` it only lists them. Like
+  `enable`, it moves nothing while `.rulebook/tasks/` has uncommitted changes
+  (it lists them).
 
 ## Disable
 

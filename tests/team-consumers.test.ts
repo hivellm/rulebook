@@ -137,11 +137,17 @@ afterAll(removeFixturesRootIfEmpty);
 describe('MCP rulebook_task list (team mode)', () => {
     beforeEach(seedTeam);
 
-    it('defaults to my tasks, each with its author', async () => {
+    it('defaults to my tasks, each with its author, plus unassigned legacy tasks', async () => {
         const out = await call(manager('alice'), 'rulebook_task', { action: 'list' });
-        expect(out.tasks.map((t: { id: string }) => t.id)).toEqual(['phase1_alpha']);
+        expect(out.tasks.map((t: { id: string }) => t.id)).toEqual([
+            'phase1_alpha',
+            'phase3_gamma',
+        ]);
         expect(out.tasks[0].author).toBe('alice');
-        expect(out.count).toBe(1);
+        // A legacy flat task nobody owns is unassigned work, visible to everyone.
+        expect(out.tasks[1]).toMatchObject({ id: 'phase3_gamma', unassigned: true });
+        expect(out.tasks[1].author).toBeUndefined();
+        expect(out.count).toBe(2);
         // bob's open question is his operator's, not in my default list
         expect(out.awaitingDecision).toBeUndefined();
         expect(out.hint).toBeUndefined();
@@ -277,10 +283,13 @@ describe('MCP owner note on a teammate task', () => {
 describe('MCP session start (team mode)', () => {
     beforeEach(seedTeam);
 
-    it('lists my tasks and counts the others', async () => {
+    it('lists my tasks and unassigned legacy tasks, and counts the others', async () => {
         const out = await call(manager('alice'), 'rulebook_session', { action: 'start' });
-        expect(out.tasks.map((t: { id: string }) => t.id)).toEqual(['phase1_alpha']);
-        expect(out.teammateTasks).toBe(2);
+        expect(out.tasks.map((t: { id: string }) => t.id)).toEqual([
+            'phase1_alpha',
+            'phase3_gamma',
+        ]);
+        expect(out.teammateTasks).toBe(1);
         expect(out.openQuestions).toBeUndefined();
     });
 
@@ -366,16 +375,17 @@ describe('mode off: output unchanged', () => {
 describe('STATE.md and READMEs (team mode)', () => {
     beforeEach(seedTeam);
 
-    it('STATE.md: active task is mine, mine listed, teammates counted', async () => {
-        // A legacy task, earlier in folder order, is in progress too: not mine.
+    it('STATE.md: active task is mine, mine and unassigned listed, teammates counted', async () => {
+        // An unassigned legacy task is in progress too: listed, but mine comes first.
         await manager('bob').updateTaskStatus('phase3_gamma', 'in-progress');
         await manager('alice').updateTaskStatus('phase1_alpha', 'in-progress');
         const state = readState();
         expect(state).toContain('- **ID**: `phase1_alpha`');
         expect(state).toContain('## My tasks (alice)');
         expect(state).toContain('- `phase1_alpha` — in-progress');
+        expect(state).toContain('- `phase3_gamma` — in-progress');
         expect(state).not.toContain('phase2_beta');
-        expect(state).toContain('Teammates: 2 active task(s)');
+        expect(state).toContain('Teammates: 1 active task(s)');
     });
 
     it('STATE.md: identity unknown keeps the historical behaviour', async () => {
@@ -434,6 +444,18 @@ describe('TaskManager.listTasks author filter', () => {
         const bob = await manager(null).listTasks(false, { author: 'bob' });
         expect(bob.map((t) => t.id)).toEqual(['phase2_beta']);
     });
+
+    it('mine adds active unowned legacy tasks; a named author and archived ones do not', async () => {
+        const mine = await manager('bob').listTasks(false, { mine: true });
+        expect(mine.map((t) => [t.id, t.author ?? null])).toEqual([
+            ['phase2_beta', 'bob'],
+            ['phase3_gamma', null],
+        ]);
+        mkdirSync(join(rulebookDir, 'archive', '2026-01-01-phase0_old'), { recursive: true });
+        writeFileSync(join(rulebookDir, 'archive', '2026-01-01-phase0_old', 'proposal.md'), '# P');
+        const withArchive = await manager('bob').listTasks(true, { mine: true });
+        expect(withArchive.map((t) => t.id)).not.toContain('phase0_old');
+    });
 });
 
 describe('rulebook continue (plans.ts) reads both layouts', () => {
@@ -451,6 +473,19 @@ describe('rulebook continue (plans.ts) reads both layouts', () => {
         writeTask(join(tasksDir, 'phase1_alpha'), { status: 'pending' });
         const out = await runContinue();
         expect(out).toContain('**phase1_alpha** (3+ pending):');
+    });
+
+    it('reads only: a legacy tasks/archive is not migrated, nothing is created', async () => {
+        writeTask(join(tasksDir, 'phase1_alpha'), { status: 'pending' });
+        const legacy = join(tasksDir, 'archive', '2025-01-01-phase0_old');
+        mkdirSync(legacy, { recursive: true });
+        writeFileSync(join(legacy, 'proposal.md'), '# Proposal');
+        const out = await runContinue();
+        expect(out).toContain('**phase1_alpha** (3+ pending):');
+        expect(out).not.toContain('phase0_old');
+        expect(existsSync(join(legacy, 'proposal.md'))).toBe(true);
+        expect(existsSync(join(rulebookDir, 'archive'))).toBe(false);
+        expect(existsSync(join(rulebookDir, 'rulebook.json'))).toBe(false);
     });
 
     it('team mode: tasks in handle folders and legacy flat tasks, never a handle as a task', async () => {

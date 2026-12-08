@@ -22,7 +22,10 @@ const UNSAFE_IDS = [
     'phase1_a\\..\\..\\specs',
     'phase1_a\\b',
     'phase1_a/b',
-    'phase1_..',
+    'phase1_..', // trailing dot: Windows would strip it
+    'phase1_a.',
+    'phase1_a ',
+    '.',
     '',
     'phase1_a\0b',
 ];
@@ -116,6 +119,23 @@ describe('TaskManager path safety (F-023)', () => {
         );
         await tm.deleteTask(id);
         expect(existsSync(join(projectDir, '.rulebook', 'tasks', id))).toBe(false);
+        assertNothingDeleted();
+    });
+
+    it('an id with an inner ".." is a plain name: create, show, delete, archive', async () => {
+        const id = 'phase1_v1..2-upgrade';
+        const dir = join(projectDir, '.rulebook', 'tasks', id);
+        await tm.createTask(id, TASK_CONTENT);
+        expect(tm.getTaskPath(id)).toBe(dir);
+        expect((await tm.showTask(id))?.id).toBe(id);
+        await tm.deleteTask(id);
+        expect(existsSync(dir)).toBe(false);
+
+        await tm.createTask(id, TASK_CONTENT);
+        await tm.archiveTask(id, true);
+        expect(existsSync(dir)).toBe(false);
+        const archived = (await tm.listTasks(true)).find((t) => t.id === id);
+        expect(archived?.archivedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         assertNothingDeleted();
     });
 

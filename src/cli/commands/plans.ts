@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { existsSync } from 'fs';
+import { readFileSync } from 'fs';
 import path from 'path';
 
 export async function overrideShowCommand(): Promise<void> {
@@ -152,16 +152,23 @@ export async function continueCommand(): Promise<void> {
     }
 
     // Through TaskManager so a custom rulebookDir and the team layout
-    // (tasks/<handle>/<id>/) are read like everywhere else (F-007).
+    // (tasks/<handle>/<id>/) are read like everywhere else (F-007), with its
+    // read-only path: continue never migrates or writes anything (nor does
+    // reading rulebookDir, which skips ConfigManager's migrations).
     let rulebookDir = '.rulebook';
-    if (existsSync(path.join(cwd, '.rulebook', 'rulebook.json'))) {
-        const { createConfigManager } = await import('../../core/state/config-manager.js');
-        rulebookDir = (await createConfigManager(cwd).loadConfig()).rulebookDir || '.rulebook';
+    try {
+        const config: unknown = JSON.parse(
+            readFileSync(path.join(cwd, '.rulebook', 'rulebook.json'), 'utf-8')
+        );
+        const dir = (config as { rulebookDir?: unknown } | null)?.rulebookDir;
+        if (typeof dir === 'string' && dir) rulebookDir = dir;
+    } catch {
+        // no config, or unreadable: the default folder
     }
     const taskSummaries: string[] = [];
     try {
         const { TaskManager } = await import('../../core/tasks/task-manager.js');
-        for (const task of await new TaskManager(cwd, rulebookDir).listTasks(false)) {
+        for (const task of await new TaskManager(cwd, rulebookDir).readActiveTasks()) {
             const pending = (task.tasks ?? '')
                 .split('\n')
                 .filter((l) => l.match(/^- \[ \]/))
