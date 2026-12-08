@@ -472,6 +472,14 @@ export async function updateSingleProject(
         if (migrated) {
             console.log(chalk.gray('  • Migrated task archive to .rulebook/archive/'));
         }
+        const removedIndexes = tm.removeGeneratedIndexes();
+        if (removedIndexes.length > 0) {
+            console.log(
+                chalk.gray(
+                    `  • Removed ${removedIndexes.length} generated tasks README index (no longer kept; it caused merge conflicts)`
+                )
+            );
+        }
     }
 
     const mergeSpinner = ora('Updating AGENTS.md with latest templates...').start();

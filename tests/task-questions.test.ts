@@ -221,20 +221,13 @@ describe('TaskManager decision requests (file backend)', () => {
         expect(existsSync(join(root, '.rulebook', 'tasks', TASK))).toBe(true);
     });
 
-    it('surfaces open questions in the README index and STATE.md', async () => {
+    it('surfaces open questions in STATE.md', async () => {
         await tm.askQuestion(TASK, { question: 'Which DB?', recommended: 'Postgres' });
-        const readme = readFileSync(join(root, '.rulebook', 'tasks', 'README.md'), 'utf-8');
-        expect(readme).toContain('## ❓ Awaiting operator decision (1)');
-        expect(readme).toContain(`${TASK} q1: Which DB? (recommended: Postgres)`);
-        expect(readme).toContain('❓ 1 open question');
         const state = readFileSync(join(root, '.rulebook', 'STATE.md'), 'utf-8');
         expect(state).toContain('## ❓ Awaiting operator decision (1)');
         expect(state).toContain(`${TASK} q1: Which DB?`);
 
         await tm.answerQuestion(TASK, 'q1', 'Postgres');
-        expect(readFileSync(join(root, '.rulebook', 'tasks', 'README.md'), 'utf-8')).not.toContain(
-            'Awaiting operator decision'
-        );
         expect(readFileSync(join(root, '.rulebook', 'STATE.md'), 'utf-8')).not.toContain(
             'Awaiting operator decision'
         );

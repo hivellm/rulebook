@@ -141,7 +141,7 @@ records the decision on the task and moves it back to `in-progress`. A task
 cannot be marked `blocked` without an open question or a `blockedBy`
 dependency, and cannot be archived over an open question. Open questions are
 listed by `rulebook_session start`, `rulebook_task {action:"questions"}`,
-`.rulebook/STATE.md` and the tasks README, so they are seen before new work
+and `.rulebook/STATE.md`, so they are seen before new work
 starts. The `rulebook-driver` workflow stops with `awaiting-decision` instead
 of looping on a blocked item. Both task backends support it.
 

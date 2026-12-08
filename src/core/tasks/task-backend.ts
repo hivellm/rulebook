@@ -31,7 +31,6 @@ export interface TaskBackend {
     archiveTask(taskId: string, skipValidation?: boolean, tailWaiver?: string): Promise<void>;
     deleteTask(taskId: string): Promise<void>;
     getTaskMetadata(taskId: string): Promise<Record<string, unknown> | null>;
-    updateReadme(): Promise<void>;
 
     /**
      * Decision requests (v7.2). `askQuestion` files one and marks the task

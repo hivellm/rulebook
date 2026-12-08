@@ -33,6 +33,9 @@ export const RULEBOOK_GITIGNORE_BLOCK = [
     '!/.rulebook/knowledge/',
     '!/.rulebook/learnings/',
     '!/.rulebook/rulebook.json',
+    // The generated tasks index (removed in 7.6): older clients still rewrite it
+    // on every task change, which made it a merge-conflict hotspot.
+    '/.rulebook/tasks/README.md',
     // Claude Code creates agent worktrees here (full repo copies): never commit or scan them.
     '/.claude/worktrees/',
 ];

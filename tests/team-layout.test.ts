@@ -165,14 +165,9 @@ describe('team mode: create', () => {
         expect(tm.findTaskDir('phase1_auth')).toBe(dir);
         expect(tm.getTaskPath('phase1_auth')).toBe(dir);
         expect((await tm.loadTask('phase1_auth'))?.author).toBe('alice');
-        // README/STATE regenerate without listing the handle folder as a task:
-        // the task is in alice's own index, the root only links it (phase4).
-        const readme = readFileSync(join(tasksDir, 'alice', 'README.md'), 'utf-8');
-        expect(readme).toContain('phase1_auth');
-        expect(readme).not.toMatch(/\| alice \|/);
-        expect(readFileSync(join(tasksDir, 'README.md'), 'utf-8')).toContain(
-            '- [alice](alice/README.md)'
-        );
+        // No tasks index is written, root or per handle (removed in 7.6).
+        expect(existsSync(join(tasksDir, 'alice', 'README.md'))).toBe(false);
+        expect(existsSync(join(tasksDir, 'README.md'))).toBe(false);
         // No temp dir left behind.
         expect(readdirSync(rulebookDir).filter((n) => n.startsWith('.creating-'))).toEqual([]);
     });
@@ -439,11 +434,8 @@ describe('team mode: a merged-in legacy task without a phase prefix', () => {
         await expect(tm.deleteTask('specs')).rejects.toThrow('Task specs not found');
         expect(existsSync(join(tasksDir, 'refactor-auth', 'specs', 'core'))).toBe(true);
 
-        await tm.updateReadme();
+        await tm.updateTaskStatus('phase1_a', 'in-progress');
         expect(existsSync(join(tasksDir, 'refactor-auth', 'README.md'))).toBe(false);
-        expect(readFileSync(join(tasksDir, 'README.md'), 'utf-8')).toContain(
-            '- [refactor-auth](refactor-auth/)'
-        );
     });
 
     it('shows up in the "mine" view as unassigned work', async () => {
