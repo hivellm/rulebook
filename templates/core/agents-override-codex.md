@@ -19,7 +19,7 @@ comment only hides this block from Claude Code.
 - Orchestrator mode: the main session delegates each task to one subagent.
 <!-- /orchestration -->
 - Multi-session work: rulebook tasks (`rulebook_task` MCP or `rulebook task`).
-  CHANGELOG per PR/release.
+  Changelog: a `rulebook changelog add` fragment, never CHANGELOG.md edits.
 - Rulebook's `.claude/hooks` guards don't run in Codex (project hooks need Codex
   trust and Codex tool names): these rules are the guard here.
 RULEBOOK-CODEX:END -->

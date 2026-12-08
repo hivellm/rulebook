@@ -1000,6 +1000,10 @@ Then something occurs
             );
             const content = await fs.readFile(tasksPath, 'utf-8');
             expect(content).toContain('Update or create documentation');
+            // Changelog entries are fragments, never shared CHANGELOG.md edits (#33).
+            expect(content).toContain(
+                '`rulebook changelog add` fragment, never CHANGELOG.md edits'
+            );
             expect(content).toContain('Write tests covering');
             expect(content).toContain('Run tests and confirm');
         });

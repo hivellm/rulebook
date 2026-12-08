@@ -43,6 +43,10 @@ Only when `.rulebook/rulebook.json` has `tasks.team.enabled: true`:
 - On `{error:"author-unknown", suggested, fix}`: ask the developer which handle to use (offer `suggested`), run `rulebook team whoami --set <handle>`, retry.
 - Never create a task in another handle's folder. Working on a teammate's task is fine (the response carries `owner`); `rulebook task reassign <id> <handle>` moves it.
 
+## Changelog fragments
+
+Never edit `CHANGELOG.md` directly. Each user-visible change adds one file, `.rulebook/changes/<name>.md`, with front matter `type:` (added | changed | deprecated | removed | fixed | security) and optional `breaking: true`, then the markdown entry. `rulebook changelog add --type <t> --message "<markdown>"` writes it; `rulebook changelog release <version>` collects all fragments into CHANGELOG.md at release time.
+
 ## Formats
 
 `proposal.md`: `## Why` + `## What Changes` + `## Impact` (affected specs/code, breaking Y/N).

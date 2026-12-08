@@ -41,6 +41,7 @@ describe('rulebook .gitignore block', () => {
         '.rulebook/knowledge/patterns/caching.md',
         '.rulebook/knowledge/anti-patterns/god-object.md',
         '.rulebook/learnings/2026-01-01.md',
+        '.rulebook/changes/feat-login.md',
         '.rulebook/rulebook.json',
     ];
 
@@ -92,7 +93,15 @@ describe('rulebook .gitignore block', () => {
         await createConfigManager(projectRoot).ensureGitignore();
         const content = await fs.readFile(path.join(projectRoot, '.gitignore'), 'utf-8');
 
-        for (const dir of ['specs', 'tasks', 'archive', 'decisions', 'knowledge', 'learnings']) {
+        for (const dir of [
+            'specs',
+            'tasks',
+            'archive',
+            'decisions',
+            'knowledge',
+            'learnings',
+            'changes',
+        ]) {
             expect(content).toContain(`!/.rulebook/${dir}/`);
         }
     });
@@ -121,6 +130,7 @@ describe('rulebook .gitignore block', () => {
         expect(content).toContain('!/.rulebook/knowledge/');
         expect(content).toContain('!/.rulebook/learnings/');
         expect(content).toContain('!/.rulebook/archive/');
+        expect(content).toContain('!/.rulebook/changes/');
         // The user's own entries survive, and the superseded block is gone.
         expect(content).toContain('node_modules/');
         expect(content).not.toContain('# Rulebook - ignore runtime data, keep specs and tasks\n');

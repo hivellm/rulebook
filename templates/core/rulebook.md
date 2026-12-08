@@ -115,6 +115,23 @@ Then <outcome>
 6. `rulebook_task {action:"archive"}` — applies spec deltas to `/.rulebook/specs/`
    and moves the task to `.rulebook/archive/YYYY-MM-DD-<task-id>/`
 
+## Changelog fragments
+
+Never edit `CHANGELOG.md` directly: every branch would edit the same lines.
+Each user-visible change adds one file, `.rulebook/changes/<name>.md`:
+
+```markdown
+---
+type: fixed        # added | changed | deprecated | removed | fixed | security
+breaking: false    # optional
+---
+- **Short title.** What changed for the user.
+```
+
+`rulebook changelog add --type <t> --message "<markdown>"` writes it (name
+defaults to the git branch). At release, `rulebook changelog release <version>`
+collects every fragment into `## [<version>] - <date>` and deletes them.
+
 ## CLI quick reference
 
 ```bash
@@ -124,5 +141,7 @@ rulebook task update <id> --status <s> | --progress <n>
 rulebook task archive <id> [--yes]
 rulebook task list [--all] [--author <handle>]   # team mode
 rulebook team whoami [--set <handle>] | status   # team mode
+rulebook changelog add --type <t> [--name <n>] [--breaking] --message ".."
+rulebook changelog preview [--version <v>] | release <version> [--dry-run]
 ```
 <!-- RULEBOOK:END -->

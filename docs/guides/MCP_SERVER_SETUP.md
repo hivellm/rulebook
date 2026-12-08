@@ -23,7 +23,7 @@ rulebook entry you changed by hand (for example `node <path>`) is left alone.
   "mcpServers": {
     "rulebook": {
       "command": "npx",
-      "args": ["-y", "--package=@hivehub/rulebook@7.6.0", "rulebook-mcp"]
+      "args": ["-y", "--package=@hivehub/rulebook@7.7.0", "rulebook-mcp"]
     }
   }
 }
@@ -283,7 +283,7 @@ This creates a single `.mcp.json` with the `--workspace` flag, pinned to the ins
   "mcpServers": {
     "rulebook": {
       "command": "npx",
-      "args": ["-y", "--package=@hivehub/rulebook@7.6.0", "rulebook-mcp", "--workspace"]
+      "args": ["-y", "--package=@hivehub/rulebook@7.7.0", "rulebook-mcp", "--workspace"]
     }
   }
 }

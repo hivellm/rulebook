@@ -330,7 +330,11 @@ export async function versionCommand(options: {
         console.log('');
         console.log(chalk.yellow('Next steps:'));
         console.log(chalk.gray('  1. Review changes'));
-        console.log(chalk.gray('  2. Update CHANGELOG.md (or run: rulebook changelog)'));
+        console.log(
+            chalk.gray(
+                `  2. Collect the changelog: rulebook changelog release ${result.newVersion}`
+            )
+        );
         console.log(
             chalk.gray(
                 `  3. Commit: git add . && git commit -m "chore: Release version ${result.newVersion}"`

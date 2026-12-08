@@ -32,6 +32,8 @@ export const RULEBOOK_GITIGNORE_BLOCK = [
     '!/.rulebook/decisions/',
     '!/.rulebook/knowledge/',
     '!/.rulebook/learnings/',
+    // Changelog fragments (7.7): one file per change, collected at release.
+    '!/.rulebook/changes/',
     '!/.rulebook/rulebook.json',
     // The generated tasks index (removed in 7.6): older clients still rewrite it
     // on every task change, which made it a merge-conflict hotspot.

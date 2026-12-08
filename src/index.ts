@@ -84,7 +84,10 @@ const program = new Command();
 program
     .name('rulebook')
     .description('CLI tool to standardize AI-generated projects with templates and rules')
-    .version(getVersion());
+    .version(getVersion())
+    // Root options only before the subcommand, so `changelog preview --version <v>`
+    // reaches the subcommand instead of printing rulebook's version.
+    .enablePositionalOptions();
 
 program
     .command('init')
@@ -449,6 +452,49 @@ teamCommand
     .action(async (options: { project?: string }) => {
         const { teamStatusCommand } = await import('./cli/commands/team.js');
         process.exitCode = await teamStatusCommand(options);
+    });
+
+// Changelog fragments (v7.7, issue #33): one file per change, collected at
+// release, so parallel branches never edit the same CHANGELOG.md lines.
+const changelogCommand = program
+    .command('changelog')
+    .description(
+        'Changelog fragments: one file per change in .rulebook/changes/, collected into CHANGELOG.md at release'
+    );
+
+changelogCommand
+    .command('add')
+    .description('Write a changelog fragment (.rulebook/changes/<name>.md); prints its path')
+    .option('--type <type>', 'added | changed | deprecated | removed | fixed | security')
+    .option('--name <name>', 'Kebab-case fragment name (default: the current git branch)')
+    .option('--breaking', 'Mark the change as breaking')
+    .option('-m, --message <markdown>', 'The entry; required without a terminal')
+    .action(
+        async (options: { type?: string; name?: string; breaking?: boolean; message?: string }) => {
+            const { changelogAddCommand } = await import('./cli/commands/changelog.js');
+            process.exitCode = await changelogAddCommand(options);
+        }
+    );
+
+changelogCommand
+    .command('preview')
+    .description('Print the section `release` would write; changes nothing')
+    .option('--version <version>', 'Version for the heading (default: [Unreleased])')
+    .action(async (options: { version?: string }) => {
+        const { changelogPreviewCommand } = await import('./cli/commands/changelog.js');
+        process.exitCode = await changelogPreviewCommand(options);
+    });
+
+changelogCommand
+    .command('release <version>')
+    .description(
+        'Collect the fragments and any [Unreleased] section into "## [<version>] - <date>" in CHANGELOG.md, then delete the fragments. Does not bump package.json.'
+    )
+    .option('--date <YYYY-MM-DD>', 'Release date (default: today)')
+    .option('--dry-run', 'Print the section without writing or deleting anything')
+    .action(async (version: string, options: { date?: string; dryRun?: boolean }) => {
+        const { changelogReleaseCommand } = await import('./cli/commands/changelog.js');
+        process.exitCode = await changelogReleaseCommand(version, options);
     });
 
 program

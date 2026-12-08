@@ -148,7 +148,7 @@ describe('orchestration mode (v7.5)', () => {
             expect(section).toMatch(/Prefer narrow agents to general-purpose/);
             expect(section).toMatch(/one progress line per dispatch and hand-back/);
             expect(section).toMatch(/Fable 5\.1 architecture, hard bugs, review/);
-            expect(section).toMatch(/CHANGELOG per PR\/release, not per task/);
+            expect(section).toMatch(/fragment per PR, never CHANGELOG\.md edits/);
             expect(section).not.toContain('<!--');
         });
 
@@ -162,7 +162,7 @@ describe('orchestration mode (v7.5)', () => {
             expect(section).toMatch(/read reports, not files/);
             expect(section).toMatch(/pause\/restart stalled agents/);
             // F-023: who edits the CHANGELOG, small fixes, per-task review.
-            expect(section).toMatch(/own edits: CHANGELOG, commits/);
+            expect(section).toMatch(/own edits: changelog fragments, commits/);
             expect(section).toMatch(/small fix: a brief, no task/);
             expect(section).not.toMatch(/review, then update/);
             expect(section).not.toMatch(/including small ones/);
@@ -192,6 +192,29 @@ describe('orchestration mode (v7.5)', () => {
             expect(after).not.toContain('Gate first');
             expect(after).toMatch(/Do small, local work yourself/);
             expect(after).toContain('## My notes\nkeep me');
+        });
+
+        it('treats the v7.5–v7.6 sections (both modes) as shipped text', async () => {
+            const changelogLine =
+                'CHANGELOG per PR/release, not per task. See `.rulebook/specs/orchestration.md`.';
+            const judgment = [
+                '## Orchestration',
+                'Do small, local work yourself (files in context, ~3 or fewer to change). Delegate 2+ independent parts with disjoint files (in parallel), broad exploration, long work, or past ~150k context — for context and parallelism, not speed; a spawn costs ~20–40k tokens. Brief fully (files, decisions); ask back outcome, files changed, checks run, open risks. Prefer narrow agents to general-purpose; one progress line per dispatch and hand-back. Model per call: Fable 5.1 architecture, hard bugs, review; Opus 5.5 edits, tests, docs; Haiku 4.5 research.',
+                changelogLine,
+            ].join('\n');
+            const orchestrator = [
+                '## Orchestration',
+                'Main session never does the work itself (own edits: CHANGELOG, commits) — delegate each task to one subagent (small fix: a brief, no task), model set per call: Fable 5.1 architecture, hard bugs, review; Opus 5.5 edits, tests, docs, refactors (never Fable for simple work); Haiku 4.5 research, summaries. Plan first; parallelize independent agents; read reports, not files; one progress line per dispatch and hand-back. Subagents archive their tracked task. Monitor; pause/restart stalled agents.',
+                changelogLine,
+            ].join('\n');
+            for (const shipped of [judgment, orchestrator]) {
+                expect(await findUserOrchestrationSection(shipped)).toBeNull();
+            }
+            await writeV74ClaudeMd(root, judgment);
+            expect((await mergeClaudeMd(root)).keptOrchestration).toBe(false);
+            expect(await fs.readFile(getClaudeMdPath(root), 'utf-8')).toMatch(
+                /fragment per PR, never CHANGELOG\.md edits/
+            );
         });
 
         it('keeps an edited section verbatim and reports it', async () => {
@@ -373,7 +396,9 @@ describe('Codex rules block in AGENTS.override.md (v7.5, F-034)', () => {
             expect(spec, mode).toContain('## 3. Jev gate (opt-in, on demand)');
             expect(spec, mode).not.toMatch(/Only when no hook routing is in context/);
             expect(spec, mode).toMatch(/This is\s+the only routing field that asks the operator/);
-            expect(spec, mode).toMatch(/\*\*CHANGELOG\*\* — per PR or release/);
+            expect(spec, mode).toMatch(/\*\*Changelog\*\* — per PR, for user-visible changes/);
+            expect(spec, mode).toMatch(/Never edit\s+`CHANGELOG\.md` directly/);
+            expect(spec, mode).toMatch(/`rulebook changelog release <version>` collects/);
             expect(spec, mode).toMatch(/\*\*Diff review\*\* — once per PR/);
             expect(spec, mode).toMatch(/\*\*Task archive\*\* — only for tracked multi-session/);
             expect(spec, mode).toMatch(

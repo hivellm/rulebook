@@ -87,7 +87,7 @@ Test report: """${tests}"""`,
 
 phase('Document')
 const docs = await agent(
-  `Document the feature "${feature}". Run \`git --no-pager diff\` to see what shipped. Update README.md (if user-facing) and add a conventional-commit CHANGELOG.md entry under the unreleased section. English only; document only what exists in the diff.`,
+  `Document the feature "${feature}". Run \`git --no-pager diff\` to see what shipped. Update README.md (if user-facing) and, for a user-visible change, add a changelog fragment with \`rulebook changelog add --type <added|changed|deprecated|removed|fixed|security> --message "<markdown>"\` (one file in .rulebook/changes/); never edit CHANGELOG.md directly. English only; document only what exists in the diff.`,
   { label: 'document', phase: 'Document', model: 'opus' }
 )
 
