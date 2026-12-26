@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import type { Learning } from '../../types.js';
+import { readLearningConfig, readProjectLessons, type LearningConfig } from './project-lessons.js';
 
 /**
  * Techniques (v8, docs/guides/techniques.md): a kind of work that comes back,
@@ -71,9 +72,6 @@ export function techniqueCounts(learnings: readonly Learning[]): TechniqueCount[
         .sort((a, b) => b.lessons - a.lessons || a.name.localeCompare(b.name));
 }
 
-const projectLearnings = (projectRoot: string): Promise<Learning[]> =>
-    readLearnings(path.join(projectRoot, '.rulebook', 'learnings'));
-
 const flat = (text: string, max: number): string => {
     const line = text.replace(/\s+/g, ' ').trim();
     return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -89,6 +87,41 @@ const words = (text: string): string =>
 /** The same for "compare-pictures" and "picture-compare": one technique, two spellings. */
 export const techniqueKey = (name: string): string => words(name).split('-').sort().join('-');
 
+/** The project's name for a technique: `learning.words` joins the ways to say it. */
+export function canonicalTechnique(name: string, config: LearningConfig): string {
+    const key = techniqueKey(name);
+    for (const [technique, aliases] of Object.entries(config.words ?? {})) {
+        if ([technique, ...aliases].some((a) => techniqueKey(a) === key)) return slugify(technique);
+    }
+    return slugify(name);
+}
+
+/** Rulebook's learnings and the project's own lessons, one entry per technique. */
+export async function allLearnings(
+    projectRoot: string,
+    config: LearningConfig,
+    learningsDir: string = path.join(projectRoot, '.rulebook', 'learnings')
+): Promise<Learning[]> {
+    const [own, project] = await Promise.all([
+        readLearnings(learningsDir),
+        readProjectLessons(projectRoot, config.lessons ?? []),
+    ]);
+    return [
+        ...own.map((l) =>
+            l.technique ? { ...l, technique: canonicalTechnique(l.technique, config) } : l
+        ),
+        ...project.flatMap(({ techniques, ...lesson }) => {
+            // A name in `words` is also a subject: "skin" gathers what has skin in its title.
+            const title = words(lesson.title);
+            const subjects = Object.keys(config.words ?? {}).filter((w) =>
+                title.includes(words(w))
+            );
+            const names = [...techniques, ...subjects].map((t) => canonicalTechnique(t, config));
+            return [...new Set(names)].map((technique) => ({ ...lesson, technique }));
+        }),
+    ];
+}
+
 /**
  * The lessons of the techniques a prompt names, except those already `briefed`.
  * A session told only that techniques exist did the work without reading them,
@@ -99,19 +132,24 @@ export async function promptTechniques(
     prompt: string,
     briefed: readonly string[]
 ): Promise<{ names: string[]; text: string } | null> {
-    const learnings = await projectLearnings(projectRoot);
+    const config = await readLearningConfig(projectRoot);
+    const learnings = await allLearnings(projectRoot, config);
     if (learnings.length === 0) return null;
     const said = words(prompt);
     const names = techniqueCounts(learnings)
         .map((c) => c.name)
-        .filter((name) => !briefed.includes(name) && said.includes(words(name)))
+        .filter(
+            (name) =>
+                !briefed.includes(name) &&
+                [name, ...(config.words?.[name] ?? [])].some((w) => said.includes(words(w)))
+        )
         .slice(0, PROMPT_TECHNIQUES);
     if (names.length === 0) return null;
     const text = names.map((name) => {
         const own = learnings.filter((l) => l.technique === name && !l.retired);
         const due = own
             .filter((l) => isOpenLesson(l) || cameBack(l))
-            .sort((a, b) => seen(b) - seen(a));
+            .sort((a, b) => seen(b) - seen(a) || b.createdAt.localeCompare(a.createdAt));
         const lines = [`Technique "${name}", what this project learned:`];
         if (own.some((l) => l.taughtAt !== undefined)) {
             lines.push(`- procedure: .claude/skills/${name}/SKILL.md`);
@@ -122,6 +160,8 @@ export async function promptTechniques(
         for (const l of due.slice(0, PROMPT_LESSONS)) {
             lines.push(`- ${flat(l.title, 120)} → check: ${flat(l.check || l.content, 200)}`);
         }
+        const more = due.length - PROMPT_LESSONS;
+        if (more > 0) lines.push(`- and ${more} more`);
         lines.push(`Whole: \`rulebook learn brief ${name}\`.`);
         return lines.join('\n');
     });
@@ -130,7 +170,8 @@ export async function promptTechniques(
 
 /** The line a session starts with, or null when the project has no technique. */
 export async function techniqueLine(projectRoot: string): Promise<string | null> {
-    const counts = techniqueCounts(await projectLearnings(projectRoot));
+    const config = await readLearningConfig(projectRoot);
+    const counts = techniqueCounts(await allLearnings(projectRoot, config));
     if (counts.length === 0) return null;
     const listed = counts.slice(0, LISTED_TECHNIQUES).map((c) => `${c.name} (${c.lessons})`);
     const more = counts.length - listed.length;

@@ -35,8 +35,9 @@ const MCP_TOOL_BUDGET = 8;
 // ceiling = measured + 2 %).
 // v8.0: rulebook_session gains checkpoint and resume (session, add, done, from) instead of
 // a new tool, and rulebook_memory gains techniques (brief, retire, technique, check, proven,
-// reference). Measured 7079, from 6190 at v7.7; ceiling = measured + 2 %.
-const MCP_SCHEMA_BYTES_BUDGET = 7220;
+// reference). Measured 7079, from 6190 at v7.7; then `learned` in checkpoint: 7287.
+// Ceiling = measured + 2 %.
+const MCP_SCHEMA_BYTES_BUDGET = 7430;
 // Node process startup dominates; generous CI-safe ceiling (Linux ~150ms,
 // Windows ~300ms). Regressions to full-CLI loading (~450ms+) still fail.
 const MCP_INIT_MS_BUDGET = 2000;

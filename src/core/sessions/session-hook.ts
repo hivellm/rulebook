@@ -14,12 +14,19 @@ import {
     requestEvent,
     shortId,
     storedText,
+    unrecorded,
     type JournalEvent,
     type ListedSession,
     type SessionRequest,
     type SessionView,
 } from './journal.js';
 import { promptTechniques, techniqueLine } from '../tasks/techniques.js';
+import {
+    dueLine,
+    learningSignal,
+    PROMPTS_WITHOUT_RECORD,
+    signalLine,
+} from '../tasks/learning-loop.js';
 import type { RulebookConfig } from '../../types.js';
 
 /**
@@ -49,6 +56,9 @@ const REQUEST_CHARS = 120;
  * pass this (Claude Code cuts hook context at 10,000 characters) is each cut.
  */
 const KEPT_TOTAL_CHARS = 6000;
+
+const AGENT_REPORT =
+    'End your report with what you learned that is not written there: cause, fix, check. Nothing new is an answer too.';
 
 export interface SessionHookContext {
     projectRoot: string;
@@ -81,6 +91,17 @@ export async function sessionHook(
         ...(str(input.transcript_path) ? { transcript: str(input.transcript_path) } : {}),
     });
 
+    const learning = ctx.config?.learning ?? {};
+    const remind = learning.remind !== false;
+    /** What still has to be written down, besides the prompt that is being answered. */
+    const due = (view: SessionView, key?: string): string | null => {
+        if (!remind) return null;
+        const pending = unrecorded(view).filter((r) => r.key !== key);
+        const many = view.promptsSinceLearned >= PROMPTS_WITHOUT_RECORD;
+        if (pending.length === 0 && (!many || unrecorded(view).length > 0)) return null;
+        return dueLine(requestList(pending), view.promptsSinceLearned, learning);
+    };
+
     await adoptPrefixJournal(root, id);
 
     switch (input.hook_event_name) {
@@ -90,14 +111,23 @@ export async function sessionHook(
             if (!view) return null;
             const others = (await listSessions(root)).filter((s) => s.view.id !== view.id);
             const techniques = await techniqueLine(root);
-            const text = await startContext(view, others);
-            return context('SessionStart', techniques ? `${text}\n${techniques}` : text);
+            const parts = [await startContext(view, others), techniques, due(view)];
+            return context('SessionStart', parts.filter(Boolean).join('\n'));
         }
         case 'UserPromptSubmit': {
             // Notifications and agent messages are not requests of the operator.
             const prompt = classifiablePrompt(str(input.prompt));
-            if (prompt === null || str(input.agent_id)) return null;
-            const request = requestEvent(prompt, { auto: true });
+            if (str(input.agent_id)) return null;
+            if (prompt === null) {
+                // An agent came back between two prompts: a good moment for what is due, once.
+                const view = await readSession(root, id);
+                const text = view?.nudgeDue ? due(view) : null;
+                if (!text) return null;
+                await appendEvents(root, id, [{ e: 'nudge' }]);
+                return context('UserPromptSubmit', text);
+            }
+            const signal = remind ? learningSignal(prompt) : null;
+            const request = requestEvent(prompt, { auto: true, ...(signal ? { signal } : {}) });
             await record(request);
             const view = await readSession(root, id);
             // No SessionStart told this session its id: the first prompt does.
@@ -105,16 +135,25 @@ export async function sessionHook(
             const text = view && (await promptContext(view, request.key, announce));
             const technique = await promptTechniques(root, prompt, view?.briefed ?? []);
             if (technique) await appendEvents(root, id, [{ e: 'brief', names: technique.names }]);
-            const parts = [text, technique?.text].filter(Boolean);
+            const current = view?.requests.find((r) => r.key === request.key);
+            const learn = signal && current && signalLine(current.id, signal, learning);
+            const parts = [text, technique?.text, learn, view && due(view, request.key)].filter(
+                Boolean
+            );
             return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
         }
         case 'SubagentStart':
             if (str(input.agent_id)) {
-                await record({
-                    e: 'agent',
-                    id: str(input.agent_id),
-                    type: str(input.agent_type) || 'agent',
-                });
+                const agent = { id: str(input.agent_id), type: str(input.agent_type) || 'agent' };
+                const before = await readSession(root, id);
+                await record({ e: 'agent', ...agent });
+                // Continued with a message: it had its lessons at the first start.
+                if (before?.agents.some((a) => a.id === agent.id)) return null;
+                const transcript = str(input.transcript_path) || before?.transcript;
+                const label = await agentLabel({ transcript }, agent);
+                const technique = await promptTechniques(root, label, []);
+                if (technique)
+                    return context('SubagentStart', `${technique.text}\n${AGENT_REPORT}`);
             }
             return null;
         case 'SubagentStop':

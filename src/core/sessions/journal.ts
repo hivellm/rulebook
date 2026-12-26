@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { redactSecrets } from '../typesafe/client.js';
+import type { LearningSignal } from '../tasks/learning-loop.js';
 
 /**
  * Session journal (v8): `.rulebook/sessions/<session-id>.jsonl`, one
@@ -36,7 +37,12 @@ export type JournalEvent =
           auto?: boolean;
           from?: string;
           waiting?: string;
+          signal?: LearningSignal;
       }
+    /** Something was written down: for the named request, or for all that was due. */
+    | { e: 'learned'; id?: string; text: string }
+    /** The agent was reminded, between prompts, of what is not written down. */
+    | { e: 'nudge' }
     /** The request cannot go on before the operator answers `needs`. */
     | { e: 'wait'; id: string; needs: string }
     | { e: 'done'; id: string; outcome?: string }
@@ -67,6 +73,8 @@ export interface SessionRequest {
     from?: string;
     /** What the operator still has to answer. */
     waiting?: string;
+    /** The operator corrected or accepted something here, and it is not written down yet. */
+    signal?: LearningSignal;
 }
 
 export interface KeptFact {
@@ -107,6 +115,12 @@ export interface SessionView {
     kept: KeptFact[];
     /** Techniques briefed since the last start or compaction. */
     briefed: string[];
+    /** Prompts of the operator since the agent last wrote down what it learned. */
+    promptsSinceLearned: number;
+    /** What it wrote down, as it said it. */
+    learned: Array<{ at: string; text: string }>;
+    /** A reminder between prompts is due: a turn ended since the last signal, none was given. */
+    nudgeDue: boolean;
     lastTurn?: string;
     movedTo?: string;
 }
@@ -143,7 +157,12 @@ export function storedText(text: string, max = TEXT_MAX): string {
 
 export function requestEvent(
     text: string,
-    extra: { auto?: boolean; from?: string; waiting?: string } = {}
+    extra: {
+        auto?: boolean;
+        from?: string;
+        waiting?: string;
+        signal?: LearningSignal;
+    } = {}
 ): Extract<JournalEvent, { e: 'request' }> {
     // A typed prompt may hold a pasted log; a registered request is what someone must act on.
     const stored = storedText(text, extra.auto ? TEXT_MAX : Infinity);
@@ -201,7 +220,11 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         notes: [],
         kept: [],
         briefed: [],
+        promptsSinceLearned: 0,
+        learned: [],
+        nudgeDue: false,
     };
+    let nudged = true;
     const close = (request: SessionRequest, outcome?: string): void => {
         request.open = false;
         if (outcome) request.outcome = outcome;
@@ -221,7 +244,14 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 }
                 break;
             case 'request':
-                if (event.auto) view.prompts++;
+                if (event.auto) {
+                    view.prompts++;
+                    view.promptsSinceLearned++;
+                }
+                if (event.signal) {
+                    nudged = false;
+                    view.nudgeDue = false;
+                }
                 view.requests.push({
                     id: `r${view.requests.length + 1}`,
                     key: event.key,
@@ -231,7 +261,20 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     auto: event.auto === true,
                     ...(event.from ? { from: event.from } : {}),
                     ...(event.waiting ? { waiting: event.waiting } : {}),
+                    ...(event.signal ? { signal: event.signal } : {}),
                 });
+                break;
+            case 'learned':
+                view.promptsSinceLearned = 0;
+                view.learned.push({ at: event.t, text: event.text });
+                for (const r of view.requests) {
+                    if (!event.id || r.id === event.id) r.signal = undefined;
+                }
+                if (unrecorded(view).length === 0) view.nudgeDue = false;
+                break;
+            case 'nudge':
+                nudged = true;
+                view.nudgeDue = false;
                 break;
             case 'wait': {
                 const request = view.requests.find((r) => r.id === event.id);
@@ -283,6 +326,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 break;
             }
             case 'turn': {
+                if (!nudged && unrecorded(view).length > 0) view.nudgeDue = true;
                 view.lastTurn = event.text || view.lastTurn;
                 settleAgents(view.agents, event.running);
                 if (view.agents.some((a) => a.status === 'running')) break;
@@ -359,6 +403,10 @@ export function sessionState(view: SessionView, probe: ProcessProbe): SessionSta
 
 export const openRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open);
+
+/** Corrections and accepted results that were not written down yet. */
+export const unrecorded = (view: SessionView): SessionRequest[] =>
+    view.requests.filter((r) => r.signal);
 
 export const waitingRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open && r.waiting);
@@ -445,7 +493,10 @@ export async function adoptPrefixJournal(root: string, id: string): Promise<void
  * description next to the agent's transcript, a layout it does not document:
  * the type alone is the answer when the file is not there.
  */
-export async function agentLabel(view: SessionView, agent: SessionAgent): Promise<string> {
+export async function agentLabel(
+    view: Pick<SessionView, 'transcript'>,
+    agent: Pick<SessionAgent, 'id' | 'type'>
+): Promise<string> {
     if (!view.transcript) return agent.type;
     const meta = path.join(
         view.transcript.replace(/\.jsonl$/, ''),
@@ -477,6 +528,8 @@ export interface CheckpointInput {
     /** `r3: what the operator has to answer`; also for a request of this same call. */
     wait?: string[];
     keep?: string[];
+    /** `r3: what was learned, where`; without an id it answers for all that is due. */
+    learned?: string[];
     note?: string;
 }
 
@@ -525,9 +578,20 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
     for (const text of input.keep ?? []) {
         if (text.trim()) events.push({ e: 'keep', text: storedText(text, Infinity) });
     }
+    for (const entry of input.learned ?? []) {
+        if (!entry.trim()) continue;
+        const match = entry.trim().match(DONE_ENTRY);
+        const id = match?.[1].toLowerCase();
+        if (id && !existing?.requests.some((r) => r.id === id)) {
+            throw new Error(`unknown request "${entry}"; use "r3: what, where"`);
+        }
+        const text = (match ? match[2] : entry)?.trim();
+        if (!text) throw new Error(`"${entry}" does not say what was learned, or why nothing was`);
+        events.push({ e: 'learned', ...(id ? { id } : {}), text: storedText(text, Infinity) });
+    }
     if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note, Infinity) });
     if (events.length === 0)
-        throw new Error('checkpoint requires add, done, wait, keep or summary');
+        throw new Error('checkpoint requires add, done, wait, keep, learned or summary');
     if (!existing) events.unshift({ e: 'start', source: 'manual' });
     await appendEvents(root, id, events);
     return (await readSession(root, id))!;
@@ -576,8 +640,14 @@ export async function resumeSession(
             requestEvent(r.text, {
                 from: `${shortId(from.id)}/${r.id}`,
                 ...(r.waiting ? { waiting: r.waiting } : {}),
+                ...(r.signal ? { signal: r.signal } : {}),
             })
         );
+    }
+    for (const r of unrecorded(from).filter((q) => !q.open)) {
+        const text = `Write down what was learned from: ${oneLine(r.text, 300)}`;
+        const origin = `${shortId(from.id)}/${r.id}`;
+        events.push(requestEvent(text, { from: origin, signal: r.signal }));
     }
     for (const a of agents) {
         if (a.status === 'stopped') continue;

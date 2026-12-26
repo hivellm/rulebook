@@ -1,0 +1,84 @@
+import { describe, it, expect } from 'vitest';
+import {
+    dueLine,
+    learningPlaces,
+    learningSignal,
+    signalLine,
+} from '../src/core/tasks/learning-loop';
+import { parseLesson } from '../src/core/tasks/project-lessons';
+
+/** The learning loop (v8, docs/guides/techniques.md): prompts as an operator types them. */
+describe('learningSignal', () => {
+    it.each([
+        ['ficou excelente, anota isso no manual', 'asked'],
+        ['atualiza as diretivas pra isso nao acontecer mais', 'asked'],
+        ['update the docs with this', 'asked'],
+        ['a asa da galinha ficou bem deformada', 'correction'],
+        ['não gostei do cenário', 'correction'],
+        ['o telhado n ficou boa a pintura', 'correction'],
+        ['o bixo ainda ta flutuando', 'correction'],
+        ['this is wrong, I already told you', 'correction'],
+        ['ficou excelente, eu so reduziria a luz q ta muito estranha', 'correction'],
+        ['ficou muito bom, faz os outros', 'accepted'],
+        ['gostei das referencias', 'accepted'],
+        ['looks great, ship it', 'accepted'],
+        ['terminou? pq ainda ta in progress?', null],
+        ['abre o catalogo', null],
+        ['which version is this?', null],
+    ])('%s → %s', (prompt, signal) => {
+        expect(learningSignal(prompt)).toBe(signal);
+    });
+
+    it('names the places of the project, or the rulebook command without any', () => {
+        const config = { lessons: ['Docs/Lessons'], update: ['Docs/Rules'] };
+        expect(learningPlaces(config)).toMatch(/Docs\/Lessons.*search it first.*Docs\/Rules/);
+        expect(learningPlaces({})).toContain('rulebook learn add');
+        expect(signalLine('r3', 'correction', config)).toContain('learned:["r3: what, where"]');
+        expect(dueLine('', 9, config)).toContain('9 prompts since');
+    });
+});
+
+describe('parseLesson', () => {
+    const body =
+        '# Raise the roughness first\n\n**Symptom.** Pale.\n\n**Cause.** One broad\nhighlight.\n\n**Fix.** 0.82.\n\n**Check.** Unlit beside lit.\n';
+
+    it('reads metadata in a leading comment, sections, and the file name', () => {
+        const meta = {
+            stages: ['painting', 'low_uv'],
+            fix: 'validated',
+            recurrences: 3,
+            date: '2026-12-01',
+            checks: [{ check: 'visual', scope: 'unused: the text has one' }],
+        };
+        const text = `<!-- LESSON_JSON_BEGIN\n${JSON.stringify(meta, null, 2)}\nLESSON_JSON_END -->\n${body}`;
+        expect(parseLesson('Docs/Lessons/wing-pale.md', text.replace(/\n/g, '\r\n'))).toMatchObject(
+            {
+                id: 'Docs/Lessons/wing-pale.md',
+                title: 'Raise the roughness first',
+                content: 'Cause: One broad\nhighlight. Fix: 0.82.',
+                check: 'Unlit beside lit.',
+                techniques: ['painting', 'low_uv', 'wing'],
+                occurrences: 3,
+                proven: true,
+            }
+        );
+    });
+
+    it('reads front matter and plain files, and leaves superseded ones out of force', () => {
+        const front = parseLesson(
+            'l/a.md',
+            `---\ntechnique: "release"\ncheck: npm ci\nstatus: superseded\n---\n# T\n\ntext\n`
+        );
+        expect(front).toMatchObject({
+            check: 'npm ci',
+            techniques: ['release', 'a'],
+            retired: 'superseded',
+            content: 'text',
+        });
+        expect(parseLesson('l/bake-x.md', '<!-- note -->\n# T\n\ntext')).toMatchObject({
+            techniques: ['bake'],
+            occurrences: 1,
+        });
+        expect(parseLesson('l/empty.md', '# only a title\n')).toBeNull();
+    });
+});

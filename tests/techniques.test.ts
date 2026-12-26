@@ -120,7 +120,7 @@ describe('brief', () => {
         for (let i = 0; i < 17; i++) await lesson(`lesson ${i}`);
         const brief = (await lm.brief('release'))!;
         expect(brief.lessons).toHaveLength(15);
-        expect(brief.more).toBe(2);
+        expect(brief.more).toHaveLength(2);
         expect(brief.next).toContain('retire');
     });
 });

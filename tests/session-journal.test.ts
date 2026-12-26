@@ -397,6 +397,78 @@ describe('checkpoint', () => {
         );
     });
 
+    it('asks for what a correction taught until it is written down', async () => {
+        const config = { learning: { lessons: ['Docs/Lessons'] } };
+        const say = (text: string) => fire('UserPromptSubmit', A, { prompt: text }, { config });
+        const notice = () => say('<task-notification>x</task-notification>');
+        expect(await say('the wing looks bad')).toMatch(/r1 reads as a correction.*Docs\/Lessons/);
+        expect(await notice()).toBeNull(); // still at it
+        await stop(A, 'fixed');
+        expect(await notice()).toContain('not written down yet: r1 "the wing looks bad"');
+        expect(await notice()).toBeNull(); // once between prompts
+        expect(await say('open the catalogue')).toContain('not written down yet: r1');
+
+        await expect(checkpoint(ROOT, { session: A, learned: ['r1'] })).rejects.toThrow(
+            'does not say'
+        );
+        await checkpoint(ROOT, {
+            session: A,
+            learned: ['r1: taut membrane, Docs/Lessons/wing.md'],
+        });
+        await stop(A, 'done');
+        expect((await say('and now?')) ?? '').not.toContain('written down');
+        const lines: string[] = [];
+        await sessionShowCommand('aaaa', { projectRoot: ROOT, log: (l) => void lines.push(l) });
+        expect(lines.join('\n')).toContain('taut membrane, Docs/Lessons/wing.md');
+    });
+
+    it('counts prompts for what the words miss, and stays quiet when turned off', async () => {
+        const ask = async (session: string, config: object) => {
+            let last: string | null = null;
+            for (let i = 1; i <= 8; i++) {
+                last = await fire('UserPromptSubmit', session, { prompt: `step ${i}` }, { config });
+                await stop(session, 'ok');
+            }
+            return last;
+        };
+        expect(await ask(A, {})).toContain('8 prompts since anything was written down');
+        expect(await ask(B, { learning: { remind: false } })).toBeNull();
+    });
+
+    it('hands what was not written down to the session that resumes', async () => {
+        await prompt(A, 'the wing looks bad');
+        await stop(A, 'fixed');
+        await checkpoint(ROOT, { session: A, add: ['go on'] });
+        const { session } = await resumeSession(ROOT, { session: B, from: A });
+        expect(session.requests.map((r) => [r.text, r.signal])).toEqual([
+            ['go on', undefined],
+            ['Write down what was learned from: the wing looks bad', 'correction'],
+        ]);
+    });
+
+    it("gives an agent the project's lessons for what it is sent to do, once", async () => {
+        files.set(
+            `${ROOT}/.rulebook/rulebook.json`,
+            '{"learning":{"lessons":["Docs/Lessons"],"words":{"wing":["asa"]}}}'
+        );
+        files.set(
+            `${ROOT}/Docs/Lessons/rig-fold.md`,
+            '# A wing is taut skin\n\n**Check.** 5 cm.\n'
+        );
+        files.set(`${ROOT}/t/a/subagents/agent-ag1.meta.json`, '{"description":"firm asa"}');
+        const start = () =>
+            fire('SubagentStart', A, {
+                agent_id: 'ag1',
+                agent_type: 'producer',
+                transcript_path: `${ROOT}/t/a.jsonl`,
+            });
+        const text = (await start())!;
+        expect(text).toContain('A wing is taut skin → check: 5 cm.');
+        expect(text).toContain('End your report with what you learned');
+        expect(await start()).toBeNull();
+        expect(await prompt(A, 'a asa ta dura')).toContain('A wing is taut skin');
+    });
+
     it('a prompt that names a technique brings its checks, once until compaction', async () => {
         files.set(
             `${ROOT}/.rulebook/learnings/x.metadata.json`,

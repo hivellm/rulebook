@@ -92,7 +92,7 @@ rulebook session resume <other id> --session <this id>
 | `rulebook_session` action | Parameters |
 |---|---|
 | `start` | — (the answer lists `unfinishedSessions`) |
-| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `wait` (`"r4: question"`), `keep`, `summary` |
+| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `wait` (`"r4: question"`), `keep`, `learned` (`"r3: what, where"`), `summary` |
 | `resume` | `session`, `from` |
 | `end` | `summary` (saved to `PLANS.md`) |
 

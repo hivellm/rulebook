@@ -4,9 +4,12 @@ import { readFile as readFileUtil, writeFile as writeFileUtil } from '../../util
 import type { Learning, KnowledgeCategory } from '../../types.js';
 import { DecisionManager } from './decision-manager.js';
 import { KnowledgeManager } from './knowledge-manager.js';
+import { readLearningConfig } from './project-lessons.js';
 import { PROJECT_SKILLS_DIR } from '../skills/skills-manager.js';
 import {
+    allLearnings,
     cameBack,
+    canonicalTechnique,
     isOpenLesson,
     readLearnings,
     slugify,
@@ -49,8 +52,8 @@ export interface TechniqueBrief {
     lessons: BriefLesson[];
     /** Lessons that returned although the skill teaches them. */
     cameBack: BriefLesson[];
-    /** Open lessons beyond the ones listed. */
-    more: number;
+    /** Open lessons beyond the ones listed, by title. */
+    more: string[];
     next?: string;
 }
 
@@ -241,12 +244,18 @@ export class LearnManager {
     }
 
     async techniques(): Promise<TechniqueCount[]> {
-        return techniqueCounts(await this.list());
+        return techniqueCounts(await this.all());
+    }
+
+    /** With the lessons the project keeps in folders of its own. */
+    private async all(): Promise<Learning[]> {
+        const config = await readLearningConfig(this.projectRoot);
+        return allLearnings(this.projectRoot, config, this.learningsPath);
     }
 
     /** The slug of a technique: the one in use when only word order or a plural differs. */
     private async techniqueName(name: string): Promise<string> {
-        const slug = slugify(name);
+        const slug = canonicalTechnique(name, await readLearningConfig(this.projectRoot));
         const known = (await this.techniques()).map((t) => t.name);
         if (known.includes(slug)) return slug;
         return known.find((k) => techniqueKey(k) === techniqueKey(slug)) ?? slug;
@@ -255,16 +264,18 @@ export class LearnManager {
     /** What to read before working in a technique, or null when it is unknown. */
     async brief(name: string): Promise<TechniqueBrief | null> {
         const technique = await this.techniqueName(name);
-        const own = (await this.list()).filter((l) => l.technique === technique && !l.retired);
+        const own = (await this.all()).filter((l) => l.technique === technique && !l.retired);
         const skill = technique ? this.skillPath(technique) : '';
         const hasSkill = skill !== '' && existsSync(skill);
         if (own.length === 0 && !hasSkill) return null;
         const open = own.filter(isOpenLesson).sort(byRecurrence);
-        const more = Math.max(0, open.length - BRIEF_LESSONS);
+        const more = open.slice(BRIEF_LESSONS).map((l) => `${oneLine(l.title, 120)} [${l.id}]`);
+        // Lessons in the project's own folders are kept by its own rules.
+        const ours = open.filter((l) => !l.id.endsWith('.md'));
         const next = [
-            open.some((l) => (l.occurrences ?? 1) >= SKILL_CANDIDATE_MIN_OCCURRENCES) &&
+            ours.some((l) => (l.occurrences ?? 1) >= SKILL_CANDIDATE_MIN_OCCURRENCES) &&
                 'Lessons seen 2+ times belong in the skill: promote them.',
-            more > 0 &&
+            ours.length > BRIEF_LESSONS &&
                 'Too many open lessons: merge duplicates, promote, retire what no longer holds.',
         ].filter(Boolean);
         return {

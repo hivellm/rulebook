@@ -216,9 +216,10 @@ export async function learnBriefCommand(
         brief.cameBack
     );
     print('Lessons not in the procedure yet:', brief.lessons);
-    if (brief.more > 0) log(`  … ${brief.more} more`);
+    if (brief.more.length > 0) log('More, by title:');
+    for (const title of brief.more) log(`  - ${title}`);
     if (brief.lessons.length + brief.cameBack.length > 0) {
-        log('Whole text: .rulebook/learnings/<id>.md');
+        log('Whole text: the file in brackets, or .rulebook/learnings/<id>.md');
     }
     if (brief.next) log(`Next: ${brief.next}`);
     return 0;

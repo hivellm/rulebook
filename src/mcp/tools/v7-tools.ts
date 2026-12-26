@@ -593,6 +593,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             done?: string[];
             wait?: string[];
             keep?: string[];
+            learned?: string[];
             summary?: string;
         }
     ): Promise<ToolResult> {
@@ -617,6 +618,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 done: args.done,
                 wait: args.wait,
                 keep: args.keep,
+                learned: args.learned,
                 note: args.summary,
             });
             return ok({ session: view.id, open: open(view), kept: kept(view) });
@@ -672,6 +674,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     .array(z.string())
                     .optional()
                     .describe('checkpoint: rules/decisions that stay valid'),
+                learned: z.array(z.string()).optional().describe('checkpoint: "r3: what, where"'),
                 from: z.string().optional().describe('resume: session id'),
                 summary: z.string().optional().describe('end|checkpoint: state, next step'),
                 projectId: projectIdSchema,

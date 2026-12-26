@@ -49,8 +49,9 @@ Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survi
 - Unfinished session and the operator says continue: `resume`, check the disk, go on. Handoff files only on request.
 
 ## Techniques (work that comes back gets better)
-A technique is a kind of work: a stage, a procedure, a deliverable. `rulebook_memory {kind:"learning"}` or `rulebook learn`, unless the project names its own place for lessons:
+A technique is a kind of work: a stage, a procedure, a deliverable. `rulebook_memory {kind:"learning"}` or `rulebook learn`; a project with its own lesson folders names them under `learning` in rulebook.json and keeps writing there:
 - Before it: `brief`. Start from its accepted reference, follow its skill, run its checks.
+- A "Learning:" line: the operator corrected or accepted something. Write it down unasked, then `checkpoint` with `learned:["r3: what, where"]`.
 - After a correction or a hard-won cause: `add` with `technique`, cause and fix, `check` (how the next run catches it), `proven` only if seen working.
 - Result accepted by the operator: `add` with `reference:true`.
 - Same title again counts. At 2+ `promote` to the skill; back after that, make the check a test, script or hook.

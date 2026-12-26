@@ -18,6 +18,7 @@ import {
     sessionState,
     shortId,
     systemProbe,
+    unrecorded,
     waitingRequests,
     RECENT_DAYS,
     type SessionState,
@@ -36,6 +37,7 @@ export interface CheckpointOptions {
     done?: string[];
     wait?: string[];
     keep?: string[];
+    learned?: string[];
     summary?: string;
 }
 
@@ -109,11 +111,12 @@ export async function sessionCheckpointCommand(
             done,
             wait,
             keep,
+            learned,
         } = options.json
             ? (JSON.parse(await (deps.stdin ?? readStdin)()) as CheckpointOptions)
             : options;
         const root = deps.projectRoot ?? process.cwd();
-        logOpen(await checkpoint(root, { session, note, add, done, wait, keep }), log);
+        logOpen(await checkpoint(root, { session, note, add, done, wait, keep, learned }), log);
         return 0;
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));
@@ -170,6 +173,12 @@ export async function sessionShowCommand(
         if (kept.length > 0) {
             log(chalk.bold('\nStill valid'));
             for (const k of kept) log(`  ${k.id}  ${k.text}`);
+        }
+        const due = unrecorded(view);
+        if (view.learned.length + due.length > 0) {
+            log(chalk.bold('\nLearned'));
+            for (const l of view.learned) log(`  ${localTime(l.at)}  ${l.text}`);
+            for (const r of due) log(chalk.yellow(`  not written down yet: ${r.id} (${r.signal})`));
         }
         if (view.agents.length > 0) {
             log(

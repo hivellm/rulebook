@@ -265,6 +265,13 @@ export interface RulebookConfig {
     sessions?: {
         journal?: boolean; // default true; false + `rulebook update` removes the hooks
     };
+    // Learning (v8, docs/guides/techniques.md): the project's own places for what it learns.
+    learning?: {
+        lessons?: string[]; // folders with one markdown file per lesson; read into every brief
+        update?: string[]; // rules, guides, manual: named when something has to be written down
+        words?: Record<string, string[]>; // technique → other words that mean it, in any language
+        remind?: boolean; // default true: corrections and accepted results are asked for
+    };
     // Claude Code permissions (v7.5). Until 7.4 the PreToolUse guards answered
     // "allow" on every passing call, auto-approving Bash/Edit/Write; that is now
     // explicit `permissions.allow` rules written while autoApprove is true.

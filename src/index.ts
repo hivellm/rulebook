@@ -500,10 +500,15 @@ sessionCommand
         'A rule, decision or file owner that stays valid (repeatable)',
         repeatable
     )
+    .option(
+        '--learned <rN: what, where>',
+        'What was written down after a correction or an accepted result (repeatable)',
+        repeatable
+    )
     .option('--summary <text>', 'Current state and next step')
     .option(
         '--json',
-        'Read {"add":[],"done":[],"wait":[],"keep":[],"summary":""} from stdin instead'
+        'Read {"add":[],"done":[],"wait":[],"keep":[],"learned":[],"summary":""} from stdin instead'
     )
     .action(async (id: string, options: CheckpointOptions & { json?: boolean }) => {
         const { sessionCheckpointCommand } = await import('./cli/commands/session.js');

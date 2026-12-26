@@ -67,6 +67,7 @@ export interface ConfigRebuildInput {
  * dropped by `rulebook update` without anyone noticing.
  */
 const RULEBOOK_CONFIG_KEYS = {
+    learning: true,
     version: true,
     installedAt: true,
     updatedAt: true,

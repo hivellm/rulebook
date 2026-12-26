@@ -260,6 +260,9 @@ know is yours to record with `rulebook_session`.
 - **Waiting.** A request that needs the operator's answer (an approval, a choice)
   stays open: `wait:["r3: push to main?"]` before you stop. It comes back as
   waiting, not as unfinished, on each prompt until `done` closes it.
+- **Learning.** A prompt that corrects or accepts a result is marked, and asked for
+  until `learned:["r3: what, where"]` answers it; `"r3: nothing new, because …"` is an
+  answer too. Give it to an agent when the lesson, the rule and the guide all change.
 - **Splitting.** A prompt with several requests: `checkpoint` with one `add`
   entry each, before starting. The same for anything you leave for later. An
   entry says what is wanted; progress and what is missing go in `summary`,

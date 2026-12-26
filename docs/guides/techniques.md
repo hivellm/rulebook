@@ -33,7 +33,47 @@ with the words you use when you ask for that work. Both come from the
 [session journal](session-journal.md) hook; without it, the names are in
 `rulebook_session {action:"start"}` and the agent has to ask for the brief.
 
-What depends on the agent: noticing a correction, reading the brief when the
+### Without being asked
+
+You should not have to say "write this down". When a prompt reads as a correction
+("the wing came out stiff", "ja falei") or as an accepted result ("ficou
+excelente"), the agent is told so together with the prompt, and asked again until
+it answers with `checkpoint` `learned:["r3: what, where"]`. "Nothing new, because …"
+is an answer too. After eight prompts with nothing written down it is asked anyway.
+`rulebook session show <id>` lists what was learned and what is still due.
+
+The words are a rough filter in Portuguese and English: they decide when to
+remind, not what is true. The agent judges.
+
+An agent that is sent to do something in a technique gets its lessons at the start
+too, and is asked to report what it learned.
+
+### Lessons the project already keeps
+
+A project with its own folder of lessons goes on writing there. Name the places in
+`.rulebook/rulebook.json`:
+
+```json
+{
+  "learning": {
+    "lessons": ["Docs/Lessons"],
+    "update": ["Docs/Rules", "Docs/Manual"],
+    "words": { "painting": ["pintura", "textura"], "skin": ["pele"] },
+    "remind": true
+  }
+}
+```
+
+- `lessons`: folders with one markdown file per lesson. Techniques come from
+  `technique` or `stages` (front matter, or JSON in a leading comment) and from the
+  first word of the file name; the sections **Cause**, **Fix** and **Check** are used
+  when they are there.
+- `update`: named to the agent as the places a lesson may have to change.
+- `words`: other words for a technique, in the language you type. A name that is no
+  technique is a subject: `skin` gathers the lessons with "skin" in their title.
+- `remind`: `false` turns the reminders off.
+
+What depends on the agent: judging what a correction teaches, reading the brief when the
 prompt does not name the technique, and writing a useful check. Rulebook counts, sorts and brings back; it does not judge
 whether a lesson is right.
 
