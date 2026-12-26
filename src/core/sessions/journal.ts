@@ -218,6 +218,14 @@ export async function appendEvents(
     }
 }
 
+/** The whole prompt is an order to stop; "stop doing X" is another thing. */
+export const STOP =
+    /^(para|pare|parar|pausa|stop)( (tudo|ai|aí|agora|já|ja|isso|por favor|pfv|everything|now|please|(o )?(oq|que|q) (vc|voc[eê]|tu) (t[aá]|est[aá]s?) fazendo|what you are doing))*[\s.!]*$/i;
+
+/** Asks only where something is or whether it is ready: the turn's last message answers it. */
+const QUESTION =
+    /^(j[aá]|kd|cad[eê]|a?onde|quais?|quando|quanto|atualizou|terminou|acabou|where|when|which|did|has|is)\s[^?]*\?\s*$/i;
+
 /** Parse a journal; blank, torn and foreign lines are skipped. */
 export function parseEvents(raw: string): StoredEvent[] {
     const events: StoredEvent[] = [];
@@ -405,6 +413,16 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                         ? `${view.lastTurn}\n\n${event.text}`
                         : event.text || view.lastTurn;
                 settleAgents(view.agents, event.running);
+                // With agents always at work nothing below is reached, and these pile up.
+                for (const r of view.requests) {
+                    if (
+                        r.open &&
+                        r.auto &&
+                        !r.signal &&
+                        (STOP.test(r.text) || QUESTION.test(r.text))
+                    )
+                        close(r, oneLine(event.text, 200));
+                }
                 if (view.agents.some((a) => a.status === 'running')) break;
                 // One prompt, one finished turn, nothing in the background: answered.
                 // Several at once is where requests get lost, so those stay open
@@ -520,6 +538,23 @@ export function keptHint(view: SessionView): string | null {
     );
 }
 
+/** More than this is no list any more: what is really open drowns in it. */
+const OPEN_PILE = 15;
+const PILE_NAMED = 8;
+
+/** The oldest first, the next ones at each checkpoint with a summary. */
+function pileHint(view: SessionView): string | null {
+    const open = openRequests(view).filter((r) => !r.waiting);
+    if (open.length <= OPEN_PILE) return null;
+    const from = (view.notes.length * PILE_NAMED) % open.length;
+    const named = [...open, ...open].slice(from, from + PILE_NAMED);
+    return (
+        `${open.length} requests are open. Look at these: close what is delivered, answered, replaced or only a note, and leave open what is still to do; ` +
+        `several in one checkpoint, done:["r3: outcome"]: ` +
+        named.map((r) => `${r.id} "${oneLine(currentText(r), 90)}"`).join('; ')
+    );
+}
+
 /** What the answer to a checkpoint adds: the end of a block is when its lesson is fresh. */
 export function checkpointHint(
     view: SessionView,
@@ -530,7 +565,7 @@ export function checkpointHint(
             ? 'What did the closed work teach? learned:["r3: what, file"], or "r3: nothing new, because …".'
             : null;
     const kept = input.keep?.length ? keptHint(view) : null;
-    return [lesson, kept].filter(Boolean).join(' ') || null;
+    return [lesson, kept, pileHint(view)].filter(Boolean).join(' ') || null;
 }
 
 export const openAgents = (view: SessionView): SessionAgent[] =>

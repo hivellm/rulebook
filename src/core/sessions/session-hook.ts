@@ -5,6 +5,7 @@ import {
     appendEvents,
     briefWork,
     copiedFrom,
+    STOP,
     startedByProgram,
     currentText,
     isUnfinished,
@@ -277,10 +278,6 @@ export async function sessionHook(
 /** Stopped on purpose (a pause, a change of account): what is open waits for the return. */
 const PAUSED =
     /\b(handoff|pausa|pausar|pausad[oa]s?|pausei|paused|trocar? de conta|para tudo|stop everything)\b/i;
-
-/** The whole prompt is an order to stop; "stop doing X" is another thing. */
-const STOP =
-    /^(para|pare|parar|pausa|stop)( (tudo|ai|aí|agora|já|ja|isso|por favor|pfv|everything|now|please|(o )?(oq|que|q) (vc|voc[eê]|tu) (t[aá]|est[aá]s?) fazendo|what you are doing))*[\s.!]*$/i;
 
 const lastAsked = (view: SessionView): string => view.lastPrompt?.text.trim() ?? '';
 

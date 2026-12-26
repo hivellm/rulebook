@@ -80,6 +80,7 @@ import {
     openRequests,
     parseEvents,
     learningDue,
+    checkpointHint,
     readSession,
     resumeSession,
     sessionState,
@@ -818,6 +819,33 @@ describe('the way the operator works', () => {
         const rules = (await readOperator(home))!;
         expect(rules.length).toBeLessThan(3200);
         expect(rules).toMatch(/^- word .*…\n\(cut: the whole is in /s);
+    });
+
+    it('a question and a stop are closed by the answer, also with agents at work', async () => {
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'producer' });
+        for (const p of ['port the parser', 'kd meus manequins ?', 'pq ta escuro ?', 'para'])
+            await prompt(A, p);
+        const running = [{ id: 'ag1', type: 'subagent', status: 'running' }];
+        await fire('Stop', A, { last_assistant_message: 'here', background_tasks: running });
+        const open = openRequests((await readSession(ROOT, A))!).map((r) => r.text);
+        expect(open).toEqual(['port the parser', 'pq ta escuro ?']);
+    });
+
+    it('a checkpoint asks to clear a pile of open requests, others each time', async () => {
+        const add = Array.from({ length: 20 }, (_, i) => `step number ${i + 1}`);
+        const first = checkpointHint(await checkpoint(ROOT, { session: A, add }), {});
+        expect(first).toContain('20 requests are open');
+        expect(first).toContain('r8 "step number 8"');
+        expect(first).not.toContain('r9 ');
+        const next = await checkpoint(ROOT, { session: A, note: 'going on' });
+        expect(checkpointHint(next, {})).toContain('r9 "step number 9"');
+        const done = ['r1', 'r2', 'r3', 'r4', 'r5'];
+        const less = await checkpoint(ROOT, {
+            session: A,
+            done,
+            learned: ['nothing new, because x'],
+        });
+        expect(checkpointHint(less, {})).toBeNull();
     });
 
     it('leaves a session alone that a script started: its last message is the result', async () => {
