@@ -120,6 +120,8 @@ export interface SessionView {
     ended?: string;
     /** How many prompts the hooks recorded, as opposed to requests the agent added. */
     prompts: number;
+    /** The last of them. `auto` cannot tell it: the end of a turn clears that. */
+    lastPrompt?: { at: string; text: string };
     requests: SessionRequest[];
     agents: SessionAgent[];
     notes: Array<{ at: string; text: string }>;
@@ -285,6 +287,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             case 'request':
                 if (event.auto) {
                     view.prompts++;
+                    view.lastPrompt = { at: event.t, text: event.text };
                     view.promptsSinceLearned++;
                 }
                 if (event.signal) {
@@ -875,7 +878,7 @@ export async function takeOver(
     if (!from) return null;
     const state = sessionState(from, probe);
     if (state === 'active' || !isUnfinished(from, state)) return null;
-    const lastPrompt = from.requests.filter((r) => r.auto).at(-1)?.at ?? from.startedAt;
+    const lastPrompt = from.lastPrompt?.at ?? from.startedAt;
     if (Date.parse(lastPrompt) > Date.parse(view.startedAt) + HANDED_OVER_MS) return null;
     return (await resumeSession(root, { session: view.id, from: from.id }, probe)).from;
 }

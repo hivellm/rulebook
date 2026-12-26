@@ -802,8 +802,11 @@ describe('the way the operator works', () => {
         expect(await stop(A, 'Sessão pausada para a troca de conta.')).toBeNull();
         await prompt(A, 'vou ter q mudar de conta faz handoff e para tudo ai');
         expect(await stop(A, 'tudo parado')).toBeNull();
-        await prompt(A, 'pode voltar');
-        expect(await stop(A, 'voltei')).toContain('port the parser');
+        await prompt(A, 'the wing looks bad');
+        await prompt(A, 'para');
+        expect(await stop(A, 'Parei tudo.')).toBeNull();
+        await prompt(A, 'para de criar pasta');
+        expect(await stop(A, 'ok')).toContain('port the parser');
     });
 
     it('holds a turn once for each open request that waits for nobody', async () => {

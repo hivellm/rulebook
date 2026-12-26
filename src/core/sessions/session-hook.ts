@@ -233,6 +233,8 @@ export async function sessionHook(
             if (input.stop_hook_active === true) return null;
             const view = await readSession(root, id);
             if (!view) return null;
+            // "Stop" means now: nothing is asked, what is owed is named again later.
+            if (STOP.test(lastAsked(view))) return null;
             // With agents at work the last correction has no outcome yet; older debt has. A
             // session that coordinates never ends a turn without them.
             const owes = running?.length ? workUnrecorded(view) : learningDue(view);
@@ -265,11 +267,16 @@ export async function sessionHook(
 
 /** Stopped on purpose (a pause, a change of account): what is open waits for the return. */
 const PAUSED =
-    /\b(handoff|pausa|pausad[oa]s?|pausei|paused|trocar? de conta|para tudo|stop everything)\b/i;
+    /\b(handoff|pausa|pausar|pausad[oa]s?|pausei|paused|trocar? de conta|para tudo|stop everything)\b/i;
+
+/** The whole prompt is an order to stop; "stop doing X" is another thing. */
+const STOP =
+    /^(para|pare|parar|pausa|stop)( (tudo|ai|aí|agora|já|ja|isso|por favor|pfv|everything|now|please))*[\s.!]*$/i;
+
+const lastAsked = (view: SessionView): string => view.lastPrompt?.text.trim() ?? '';
 
 function paused(view: SessionView, input: Record<string, unknown>): boolean {
-    const asked = view.requests.filter((r) => r.auto).at(-1)?.text ?? '';
-    return PAUSED.test(asked) || PAUSED.test(str(input.last_assistant_message));
+    return PAUSED.test(lastAsked(view)) || PAUSED.test(str(input.last_assistant_message));
 }
 
 function keepGoingLine(open: readonly SessionRequest[]): string {
