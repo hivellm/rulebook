@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T21-20-38-claude-plugin-install-writes-settings-json-anew-and-breaks-a-hard-link-between-accounts",
+  "title": "claude plugin install writes settings.json anew and breaks a hard link between accounts",
+  "content": "Cause: the accounts share one settings.json by hard links; the CLI replaces the file, so the account in use got its own copy. Fix: write the new content into the shared file in place, compare, link the account again.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T21:20:38.272Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T21:20:38.272Z",
+  "technique": "observe-sessions",
+  "check": "stat -c %h of each account's settings.json after any claude plugin or config command: the same count and inode",
+  "proven": true
+}
