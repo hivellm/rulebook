@@ -171,6 +171,22 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/dist/cli/hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
