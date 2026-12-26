@@ -870,6 +870,10 @@ describe('the way the operator works', () => {
             });
         expect(await notice()).toContain('r2 "the title goes to the footer"');
         expect(await notice()).toBeNull();
+        await checkpoint(ROOT, { session: A, add: ['a smaller title'], outside: true });
+        const start = await fire('SessionStart', A, { source: 'compact' });
+        expect(start).toContain('New from another window');
+        expect(await notice()).toBeNull();
     });
 
     it('keeps the list of what is still to do beside the journal, newest first', async () => {

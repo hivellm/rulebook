@@ -154,7 +154,8 @@ export async function sessionHook(
                       await import('../tasks/consolidation.js')
                   ).consolidationLine(root, learning)
                 : null;
-            const parts = [session, taken, operator, techniques, due(view), gather];
+            const news = await outsideLine(root, view);
+            const parts = [session, taken, news, operator, techniques, due(view), gather];
             return context('SessionStart', parts.filter(Boolean).join('\n'));
         }
         case 'UserPromptSubmit': {
