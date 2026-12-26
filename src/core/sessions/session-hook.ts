@@ -279,7 +279,12 @@ export async function sessionHook(
             const left = (
                 goOn && idle ? openRequests(view).filter((r) => toHold(r) && !isBack(r)) : []
             ).slice(0, HELD_REQUESTS);
-            const alone = work.alone.filter(toHold).slice(0, HELD_REQUESTS);
+            // The main session has it, and a command of its own is running for it.
+            const tasks = Array.isArray(input.background_tasks) ? input.background_tasks : [];
+            const isBusy = tasks.length > (running?.length ?? 0);
+            const alone = work.alone
+                .filter((r) => toHold(r) && !(isBusy && MYSELF.test(r.said)))
+                .slice(0, HELD_REQUESTS);
             if (!lesson && left.length + alone.length + work.returned.length === 0) return null;
             await appendEvents(root, id, [
                 { e: 'gate', learning: lesson, open: [...left, ...alone].map((r) => r.id) },
@@ -301,6 +306,9 @@ export async function sessionHook(
             return null;
     }
 }
+
+/** How a main session says that it does a request itself. */
+const MYSELF = /\b(coordinator|main session|myself)\b/i;
 
 /** Stopped on purpose (a pause, a change of account): what is open waits for the return. */
 const PAUSED =
@@ -340,7 +348,7 @@ function returnedLine(returned: readonly Returned[]): string {
 function aloneLine(alone: readonly SessionRequest[]): string {
     return (
         `Agents are at work, but nobody is on: ${requestList(alone, 0, HELD_REQUESTS)}. For each one: start an agent, or give it to one that fits; ` +
-        'the id at the start of its description ("r3: …"), or add:["r3: agent <name> does …"], tells who has it. ' +
+        'the id at the start of its description ("r3: …"), or add:["r3: agent <name> does …"] ("coordinator does …"), tells who has it. ' +
         'Delivered or replaced: close it. Has to wait: add:["r3: after what"], and tell the operator so. This is asked once per request.'
     );
 }

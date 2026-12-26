@@ -1000,6 +1000,17 @@ describe('the way the operator works', () => {
         vi.useRealTimers();
     });
 
+    it('takes the main session for the one who has a request, while its command runs', async () => {
+        const at = (id: string) => ({ id, agent_type: 'producer' });
+        await checkpoint(ROOT, { session: B, add: ['a loading screen'] });
+        await fire('SubagentStart', B, { agent_id: 'ag9', agent_type: 'producer' });
+        await checkpoint(ROOT, { session: B, add: ['r1: coordinator itself, tests run'] });
+        vi.useFakeTimers({ now: Date.now() + 10 * 60_000, toFake: ['Date'] });
+        expect(await stop(B, 'tests run', [at('ag9'), { id: 'sh1' }])).toBeNull();
+        expect(await stop(B, 'ok', [at('ag9')])).toContain('nobody is on: r1');
+        vi.useRealTimers();
+    });
+
     it('names every request it counts as asked for', async () => {
         const add = Array.from({ length: 14 }, (_, i) => `part ${i + 1}`);
         await checkpoint(ROOT, { session: A, add });
