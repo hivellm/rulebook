@@ -151,6 +151,8 @@ describe('classifiablePrompt', () => {
             '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>',
             '  <agent-message from="implementer">done</agent-message>',
             '<cross-session-message session="x">hello</cross-session-message>',
+            '[Cross-session idle notice] "Painter" is idle now — it finished a turn at 10:49.',
+            '[SYSTEM NOTIFICATION - NOT USER INPUT]\nAn automated background-task event.',
             '<local-command-stdout>Set model to `claude-opus-5-5`</local-command-stdout>',
             '<system-reminder>ctx</system-reminder>\n<task-notification><status>completed</status></task-notification>',
         ]) {

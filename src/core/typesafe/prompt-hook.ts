@@ -66,7 +66,7 @@ const TIMEOUT_MARGIN_SEC = 1;
  * cross-session messages, local command output.
  */
 const MACHINE_INPUT =
-    /^<(task-notification|agent-message|cross-session-message|local-command-(?:stdout|stderr|caveat))[\s>]/;
+    /^(?:<(?:task-notification|agent-message|cross-session-message|local-command-(?:stdout|stderr|caveat))[\s>]|\[(?:Cross-session (?:idle|delivery) notice|SYSTEM NOTIFICATION)\b)/;
 
 /** Blocks the IDE and the harness add around a typed prompt; never part of the request. */
 const CONTEXT_BLOCK =

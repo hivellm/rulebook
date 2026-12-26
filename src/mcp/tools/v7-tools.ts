@@ -644,7 +644,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 transcript: r.from.transcript,
             },
             hint:
-                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it). Requests keep their first wording; the latest checkpoint is newer.' +
+                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it). Requests keep their first wording; the latest checkpoint is newer. An agent shown as stopped may only have been waiting for a job of its own: read its result.' +
                 (r.state === 'active'
                     ? ' That session still runs in another window: the operator must not use it for this work any more.'
                     : ''),

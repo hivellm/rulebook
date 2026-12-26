@@ -273,7 +273,8 @@ know is yours to record with `rulebook_session`.
 - **Parallel work.** Register what each agent does before dispatching:
   `rulebook_task` for multi-phase work, an `add` entry otherwise. On hand-back,
   close it with the outcome and put decisions and the next step in `summary`.
-  The journal keeps the agent's report, not your conclusions.
+  The journal keeps the agent's last words, not your conclusions. An agent shown
+  as `stopped` ended a turn; it may only have been waiting for a job of its own.
 - **Continuing.** At session start, unfinished sessions of this project are
   listed. When the operator says to continue one: `resume` with its id moves its
   open work here and returns its checkpoints, agent reports, last message and

@@ -18,6 +18,7 @@ import {
     sessionState,
     shortId,
     systemProbe,
+    waitingRequests,
     RECENT_DAYS,
     type SessionState,
     type SessionView,
@@ -53,6 +54,12 @@ const STATE_COLOR: Record<SessionState, (s: string) => string> = {
 const waits = (r: { waiting?: string }): string =>
     r.waiting ? chalk.yellow(` (waits for the operator: ${r.waiting})`) : '';
 
+/** `2 open`, or `2 open (1 waits for the operator)`. */
+function openCount(view: SessionView): string {
+    const waiting = waitingRequests(view).length;
+    return `${openRequests(view).length} open${waiting > 0 ? ` (${waiting} waiting for the operator)` : ''}`;
+}
+
 const localTime = (iso: string): string => new Date(iso).toLocaleString();
 
 export async function sessionListCommand(
@@ -73,7 +80,7 @@ export async function sessionListCommand(
         const open = openRequests(view);
         log(
             `${chalk.bold(shortId(view.id))}  ${STATE_COLOR[state](state)}  ${localTime(view.lastAt)}  ` +
-                `${view.requests.length} request(s), ${open.length} open`
+                `${view.requests.length} request(s), ${openCount(view)}`
         );
         for (const r of open) log(`    ${r.id}  ${oneLine(r.text, 100)}${waits(r)}`);
     }
@@ -82,7 +89,7 @@ export async function sessionListCommand(
 
 function logOpen(view: SessionView, log: (line: string) => void): void {
     const open = openRequests(view);
-    log(`Session ${shortId(view.id)}: ${open.length} open request(s)`);
+    log(`Session ${shortId(view.id)}: ${openCount(view)}`);
     for (const r of open) log(`  ${r.id}  ${oneLine(r.text, 200)}${waits(r)}`);
     const kept = keptFacts(view);
     if (kept.length > 0) log(`Still valid: ${kept.length} fact(s)`);
@@ -154,7 +161,7 @@ export async function sessionShowCommand(
         for (const r of view.requests) {
             // Whole texts: this is where an agent checks what the next one will read.
             log(
-                `  [${r.open ? ' ' : 'x'}] ${r.id}  ${chalk.gray(localTime(r.at))}  ${r.text}` +
+                `  [${r.open ? (r.waiting ? '?' : ' ') : 'x'}] ${r.id}  ${chalk.gray(localTime(r.at))}  ${r.text}` +
                     (r.open ? waits(r) : '')
             );
             if (r.outcome) log(chalk.gray(`          ${r.outcome}`));
@@ -165,7 +172,10 @@ export async function sessionShowCommand(
             for (const k of kept) log(`  ${k.id}  ${k.text}`);
         }
         if (view.agents.length > 0) {
-            log(chalk.bold('\nAgents'));
+            log(
+                chalk.bold('\nAgents') +
+                    ' (stopped: read its last words, it may be waiting for a job of its own)'
+            );
             for (const a of view.agents) {
                 // A running agent cannot outlive its session.
                 const status = a.status === 'running' && state !== 'active' ? 'lost' : a.status;

@@ -162,6 +162,9 @@ describe('requests', () => {
 
         const { session } = await resumeSession(ROOT, { session: B, from: A });
         expect(session.requests[0].waiting).toBe('push to main?');
+        const lines: string[] = [];
+        await sessionShowCommand('bbbb', { projectRoot: ROOT, log: (l) => void lines.push(l) });
+        expect(lines.join('\n')).toMatch(/\[\?\] r1 .*waits for the operator: push to main\?/);
     });
 
     it('refuses to wait without a question, or on a request that is unknown or closed', async () => {
@@ -188,7 +191,7 @@ describe('requests', () => {
         await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message: '3 files done' });
         await stop(A, 'all merged');
         const view = (await readSession(ROOT, A))!;
-        expect(view.agents[0]).toMatchObject({ status: 'done', result: '3 files done' });
+        expect(view.agents[0]).toMatchObject({ status: 'stopped', result: '3 files done' });
         expect(openRequests(view)).toEqual([]);
         expect(view.requests).toHaveLength(1); // the notification is not a request
     });
@@ -197,6 +200,13 @@ describe('requests', () => {
         await prompt(A, 'go');
         await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'researcher' });
         expect(await prompt(A, 'how is it going?')).toContain('Agents running: researcher.');
+        const transcript = `${ROOT}/transcripts/a.jsonl`;
+        files.set(
+            `${ROOT}/transcripts/a/subagents/agent-ag1.meta.json`,
+            '{"name":"reader","description":"read the specs"}'
+        );
+        await fire('SessionStart', A, { source: 'compact', transcript_path: transcript });
+        expect(await prompt(A, 'and now?')).toContain('researcher "reader": read the specs');
     });
 
     it('counts agents older than the hooks, and those that only wait for a job', async () => {
@@ -210,7 +220,9 @@ describe('requests', () => {
             ['old', 'producer', 'running'],
         ]);
         await stop(A, 'all in');
-        expect((await readSession(ROOT, A))!.agents.every((a) => a.status === 'done')).toBe(true);
+        expect((await readSession(ROOT, A))!.agents.every((a) => a.status === 'stopped')).toBe(
+            true
+        );
     });
 
     it('an agent stopped without an event is settled by the end of the turn', async () => {
@@ -220,7 +232,7 @@ describe('requests', () => {
         await stop(A, 'x', [{ id: 'other-scheme', agent_type: 'researcher' }]);
         expect((await readSession(ROOT, A))!.agents[0].status).toBe('running');
         await stop(A, 'x', [{ id: 'shell1', type: 'shell' }]);
-        expect((await readSession(ROOT, A))!.agents[0].status).toBe('done');
+        expect((await readSession(ROOT, A))!.agents[0].status).toBe('stopped');
     });
 
     it('a session open before the hooks were installed still learns its id', async () => {

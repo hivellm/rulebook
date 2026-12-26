@@ -67,7 +67,7 @@ const briefLesson = (l: Learning): BriefLesson => ({
     id: l.id,
     title: l.title,
     check: oneLine(l.check || l.content, 300),
-    ...(l.check ? { lesson: oneLine(l.content, 240) } : {}),
+    ...(l.check ? { lesson: oneLine(l.content, 600) } : {}),
     seen: l.occurrences ?? 1,
     proven: l.proven === true,
 });

@@ -80,8 +80,12 @@ export interface SessionAgent {
     id: string;
     type: string;
     at: string;
-    /** `lost`: it was running when its session's process went away. */
-    status: 'running' | 'done' | 'lost';
+    /**
+     * `stopped`: it ended a turn. No hook tells a delivered report from a pause to wait
+     * for a job of its own, so the last words (`result`) have to be read.
+     * `lost`: it was running when its session's process went away.
+     */
+    status: 'running' | 'stopped' | 'lost';
     result?: string;
 }
 
@@ -273,7 +277,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             case 'agent-done': {
                 const agent = view.agents.find((a) => a.id === event.id);
                 if (agent) {
-                    agent.status = 'done';
+                    agent.status = 'stopped';
                     agent.result = event.result;
                 }
                 break;
@@ -295,7 +299,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 for (const r of view.requests) {
                     if (r.open) close(r, `continued in session ${shortId(event.to)}`);
                 }
-                for (const a of view.agents) if (a.status !== 'done') a.status = 'done';
+                for (const a of view.agents) a.status = 'stopped';
                 break;
             case 'end':
                 view.ended = event.reason;
@@ -307,9 +311,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
 
 /**
  * A stopped agent sends no event, so the end of a turn is used to notice it:
- * no background agent reported means none is running. One that ended its own
- * turn to wait for a job is still reported, so it is running. Ids are trusted
- * only when at least one of them is known here.
+ * no background agent reported means none is running, and a reported one is,
+ * whatever its last event says. Ids are trusted only when at least one of them
+ * is known here.
  */
 function settleAgents(agents: SessionAgent[], running: string[] | undefined): void {
     if (!running) return;
@@ -317,7 +321,7 @@ function settleAgents(agents: SessionAgent[], running: string[] | undefined): vo
     if (running.length > 0 && !known) return;
     for (const a of agents) {
         if (running.includes(a.id)) a.status = 'running';
-        else if (a.status === 'running') a.status = 'done';
+        else if (a.status === 'running') a.status = 'stopped';
     }
 }
 
@@ -356,10 +360,13 @@ export function sessionState(view: SessionView, probe: ProcessProbe): SessionSta
 export const openRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open);
 
+export const waitingRequests = (view: SessionView): SessionRequest[] =>
+    view.requests.filter((r) => r.open && r.waiting);
+
 export const keptFacts = (view: SessionView): KeptFact[] => view.kept.filter((k) => k.open);
 
 export const openAgents = (view: SessionView): SessionAgent[] =>
-    view.agents.filter((a) => a.status !== 'done');
+    view.agents.filter((a) => a.status !== 'stopped');
 
 /** Whether a session left something another one could continue. */
 export function isUnfinished(view: SessionView, state: SessionState): boolean {
@@ -446,12 +453,15 @@ export async function agentLabel(view: SessionView, agent: SessionAgent): Promis
         `agent-${agent.id}.meta.json`
     );
     try {
-        const { description } = JSON.parse(await fs.readFile(meta, 'utf-8')) as {
+        const { name, description } = JSON.parse(await fs.readFile(meta, 'utf-8')) as {
+            name?: unknown;
             description?: unknown;
         };
+        // The name is the address to write to the agent.
+        const who = typeof name === 'string' && name ? `${agent.type} "${name}"` : agent.type;
         return typeof description === 'string' && description
-            ? `${agent.type}: ${oneLine(description, 100)}`
-            : agent.type;
+            ? `${who}: ${oneLine(description, 100)}`
+            : who;
     } catch {
         return agent.type;
     }
@@ -570,7 +580,7 @@ export async function resumeSession(
         );
     }
     for (const a of agents) {
-        if (a.status === 'done') continue;
+        if (a.status === 'stopped') continue;
         events.push(
             requestEvent(`Interrupted agent — ${a.label}`, { from: `${shortId(from.id)}/agent` })
         );

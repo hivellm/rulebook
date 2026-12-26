@@ -485,7 +485,11 @@ sessionCommand
     .command('checkpoint <id>')
     .description('Record progress in a session (its id, a prefix, or any label for a new one)')
     .option('--add <request>', 'Register a request (repeatable)', repeatable)
-    .option('--done <rN: outcome>', 'Close a request (repeatable)', repeatable)
+    .option(
+        '--done <rN: outcome>',
+        'Close a request; "k2" drops a kept fact that no longer holds (repeatable)',
+        repeatable
+    )
     .option(
         '--wait <rN: question>',
         'The request waits for this answer of the operator (repeatable)',
