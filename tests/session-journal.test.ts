@@ -519,7 +519,7 @@ describe('checkpoint', () => {
         await prompt(A, 'motion blur');
         await checkpoint(ROOT, { session: A, add: ['depth of field'], done: ['r1: two layers'] });
         const text = await fire('SessionStart', A, { source: 'compact' });
-        expect(text).toMatch(/nothing written down for 1 prompt.*1 compaction.*r1 "motion blur"/);
+        expect(text).toMatch(/nothing written down for 1 prompt.*1 compaction.*r1 "two layers"/);
         expect(await stop(A)).toContain('HELD');
         await fire('SessionEnd', A, { reason: 'other' });
 
@@ -529,7 +529,7 @@ describe('checkpoint', () => {
             'closed with something learned not written down'
         );
         const { session } = await resumeSession(ROOT, { session: B, from: A });
-        expect(session.requests[0].text).toMatch(/session aaaaaaaa learned.*finished: motion blur/);
+        expect(session.requests[0].text).toMatch(/session aaaaaaaa learned.*finished: two layers/);
         expect(session.requests[0].signal).toBe('asked');
         expect(isUnfinished((await readSession(ROOT, A))!, 'ended')).toBe(false);
     });

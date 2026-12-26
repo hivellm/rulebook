@@ -784,7 +784,9 @@ export async function resumeSession(
         events.push(requestEvent(text, { from: origin, signal: r.signal }));
     }
     if (workUnrecorded(from) && unrecorded(from).length === 0) {
-        const finished = from.finishedSinceLearned.map((r) => oneLine(currentText(r), 80));
+        const finished = from.finishedSinceLearned.map((r) =>
+            oneLine(r.outcome ?? currentText(r), 80)
+        );
         const text =
             `Write down what session ${shortId(from.id)} learned and closed without recording` +
             (finished.length > 0 ? `; it finished: ${finished.slice(-5).join('; ')}` : '') +

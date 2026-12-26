@@ -107,7 +107,7 @@ export async function sessionHook(
         pending: requestList(pending),
         prompts: view.promptsSinceLearned,
         compactions: view.compactionsSinceLearned,
-        finished: requestList(view.finishedSinceLearned),
+        finished: finishedList(view),
     });
     /** What still has to be written down, besides the prompt that is being answered. */
     const due = (view: SessionView, key?: string): string | null => {
@@ -258,6 +258,14 @@ export function requestList(requests: readonly SessionRequest[]): string {
     );
     const more = requests.length - shown.length;
     return shown.join('; ') + (more > 0 ? ` (+${more} more)` : '');
+}
+
+/** The latest finished work by its result: "continue" says nothing about what was done. */
+function finishedList(view: SessionView): string {
+    return view.finishedSinceLearned
+        .slice(-LISTED_REQUESTS)
+        .map((r) => `${r.id} "${oneLine(r.outcome ?? currentText(r), REQUEST_CHARS)}"`)
+        .join('; ');
 }
 
 async function agentList(view: SessionView): Promise<string> {
