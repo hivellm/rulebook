@@ -56,6 +56,7 @@ describe('learningSignal', () => {
         ['it never worked', null],
         ['essa lista de tarefas n acaba nunca ?', null],
         ['se n me engano ja foi enviado', null],
+        ['achei o texto da capa fraco', 'correction'],
         ['melhorou um pouco mas nao resolveu', 'correction'],
         ['essa planilha ta foda de entender', null],
         ['essa capa ta foda', 'accepted'],

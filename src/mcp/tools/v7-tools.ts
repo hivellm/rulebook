@@ -690,9 +690,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 wait: z
                     .array(z.string())
                     .optional()
-                    .describe(
-                        'checkpoint: "r3: question to operator", or "r3: session <name>: its part"'
-                    ),
+                    .describe('checkpoint: "r3: question", "r3: session <name>: part"'),
                 keep: z
                     .array(z.string())
                     .optional()

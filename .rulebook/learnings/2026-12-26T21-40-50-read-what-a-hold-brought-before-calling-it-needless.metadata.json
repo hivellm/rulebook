@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T21-40-50-read-what-a-hold-brought-before-calling-it-needless",
+  "title": "Read what a hold brought before calling it needless",
+  "content": "A hold for learning came 2 minutes after three lessons were written, because of a compaction. It looked needless and the rule was about to be relaxed; the answer brought two more lessons that nobody had written. Fix: the relaxation was undone.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T21:40:50.592Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T21:40:50.592Z",
+  "technique": "observe-sessions",
+  "check": "Before relaxing a hold: wait for HOLD ANSWERED or AFTER HOLD and read whether something new was written",
+  "proven": true
+}
