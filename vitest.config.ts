@@ -4,8 +4,9 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    // Agent worktrees under .claude/worktrees are full repo copies with work in progress.
-    exclude: [...configDefaults.exclude, '**/.claude/worktrees/**'],
+    // Agent worktrees are full repo copies with work in progress; the tests of plugin/ run
+    // inside Claude Code: npm run test:plugin.
+    exclude: [...configDefaults.exclude, '**/.claude/worktrees/**', 'plugin/**'],
     testTimeout: 30000, // 30 seconds timeout for each test
     hookTimeout: 30000, // 30 seconds timeout for hooks
     pool: 'forks', // Use forks instead of threads (more reliable on Windows)

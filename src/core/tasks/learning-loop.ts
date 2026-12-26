@@ -23,7 +23,7 @@ const ASKED =
 
 /** Only a statement: "does it never end?" is no rule, "it was never sent" a report. */
 const RULE =
-    /\b(diretiv\w*|diretriz\w*|(sempre|toda vez) (q|que)|(e|ser|fala|faz|usa\w*|comita\w*) sempre|(vc|voce) (tem|precisa) (q |que )?(comecar|passar|parar|aprender) (a|de|com)|(nunca|jamais)(?! (foi|foram|era|acab\w*|termin\w*|cheg\w*|teve|tive\w*|vi|consegu\w*|funcion\w*)\b)|como (uma )?regra|na (sua )?memoria|de agora em diante|from now on|always|never(?! (was|been|got|ends?|finish\w*|work(s|ed)|saw|had)\b)|every time)\b/;
+    /\b(diretiv\w*|diretriz\w*|(sempre|toda vez) (q|que)|(e|ser|fala|faz|usa\w*|comita\w*) sempre|(vc|voce) (tem|precisa) (q |que )?(comecar|passar|parar|aprender) (a|de|com)|(nunca|jamais)(?! (foi|foram|era|acab\w*|termin\w*|cheg\w*|teve|tive\w*|vi|consegu\w*|funcion\w*)\b)|como (uma )?regra|na (sua )?memoria|de agora em diante|from now on|always|never(?! (was|been|got|ends?|finish\w*|work(s|ed)|saw|had)\b)|every time)\b/; // codespell:ignore funcion
 
 const CORRECTION = new RegExp(
     '\\b(' +
@@ -31,7 +31,7 @@ const CORRECTION = new RegExp(
             'errad[oa]s?|exag[eo]r(ou|ad[oa]s?|aram)',
             `${NOT} (pode|podem|podemos) (mais |voltar a )?(acontecer|ter|ser)`,
             'jamais|nunca mais',
-            `(ja|eu) (te )?(falei|disse|pedi)|${NOT} (te )?(mandei|pedi)`,
+            `(ja|eu) (te )?(falei|disse|pedi)|${NOT} (te )?(mandei|pedi)`, // codespell:ignore te
             `${NOT} (e|era) (pra|para|pro|pros|pras)`,
             `${NOT} (to )?(gostei|gostando|curti)`,
             `${NOT} (ficou|ta|tao|esta) (\\w+ )?(bom|boa|legal|certo|natural)`,
@@ -46,10 +46,10 @@ const CORRECTION = new RegExp(
             'nem perto d\\w+|muito melhor (q|que) (isso|esse|essa)|mal (feit|formatad|organizad|posicionad|acabad)[oa]s?',
             `(vc|voce) ${NOT} (ta|esta) \\w+ndo`,
             `(vc|voce|tu) (ja |se )?esqueceu|${NOT} faz (o menor|nenhum) sentido|solucao (\\w+ )?(porca|ruim|burra)|gambiarra`,
-            // "saiu com uns erros", "a lentidao ainda continua", "gastou todos os creditos"
-            '(vari[oa]s|muit[oa]s|uns|umas) (problemas?|erros?|bugs?|falhas?)|ainda continua',
+            // "saiu com uns erros", "a lentidao ainda continua", "gastou todos os creditos" // codespell:ignore erros
+            '(vari[oa]s|muit[oa]s|uns|umas) (problemas?|erros?|bugs?|falhas?)|ainda continua', // codespell:ignore erros
             '(explodiu|estourou|gastou|queimou) (\\w+ ){0,3}(tokens?|limites?|creditos?)',
-            '(vc|voce|tu) e (bem |muito )?(ruim|pessimo|burro)|totalmente (escur|pret|branc)[oa]s?|passando (por )?dentro d\\w+',
+            '(vc|voce|tu) e (bem |muito )?(ruim|pessimo|burro)|totalmente (escur|pret|branc)[oa]s?|passando (por )?dentro d\\w+', // codespell:ignore branc
             'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
             'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',
             '(uma?|q|que) (\\w+ )?(merda|lixo|bosta|porcaria)',

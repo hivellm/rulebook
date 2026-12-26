@@ -16,6 +16,7 @@
     "build:catalogue": "node scripts/build-legacy-catalogue.mjs",
     "dev": "tsx src/index.ts",
     "test": "vitest run --no-watch",
+    "test:plugin": "claude plugin test plugin",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage --no-watch",
     "test:agent": "node scripts/test-agent-simple.mjs",
