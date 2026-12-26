@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { detectProject } from '../src/core/detect/detector';
+import { execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import os from 'os';
@@ -650,6 +651,28 @@ describe('detector', () => {
                 if (lua) {
                     expect(lua.confidence).toBeGreaterThan(0);
                 }
+            });
+
+            it('should not count git-ignored files and nested repositories', async () => {
+                const git = (dir: string) => execFileSync('git', ['init', '-q'], { cwd: dir });
+                const nested = path.join(testDir, 'tools', 'nested');
+                const ignored = path.join(testDir, 'vendor');
+                await fs.mkdir(nested, { recursive: true });
+                await fs.mkdir(ignored);
+                git(testDir);
+                git(nested);
+                await fs.writeFile(path.join(testDir, '.gitignore'), 'vendor/\n');
+                for (let i = 0; i < 6; i++) {
+                    await fs.writeFile(path.join(nested, `a${i}.lua`), '');
+                    await fs.writeFile(path.join(ignored, `b${i}.lua`), '');
+                }
+                expect((await detectProject(testDir)).languages).toEqual([]);
+
+                for (let i = 0; i < 6; i++) {
+                    await fs.writeFile(path.join(testDir, `own${i}.lua`), '');
+                }
+                const own = (await detectProject(testDir)).languages;
+                expect(own.map((l) => l.indicators)).toEqual([['6 .lua files']]);
             });
 
             it('should not detect Lua with few .lua files', async () => {

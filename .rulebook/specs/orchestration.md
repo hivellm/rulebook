@@ -223,6 +223,9 @@ know is yours to record with `rulebook_session`.
   agents run) stay open and come back as "Still open from before" on each prompt
   until `checkpoint` closes them: `done:["r3: outcome"]`. A dropped request is
   closed too, with the reason.
+- **Waiting.** A request that needs the operator's answer (an approval, a choice)
+  stays open: `wait:["r3: push to main?"]` before you stop. It comes back as
+  waiting, not as unfinished, on each prompt until `done` closes it.
 - **Splitting.** A prompt with several requests: `checkpoint` with one `add`
   entry each, before starting. The same for anything you leave for later. An
   entry says what is wanted; progress and what is missing go in `summary`,

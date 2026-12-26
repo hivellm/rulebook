@@ -126,15 +126,23 @@ export async function sessionHook(
                 });
             }
             return null;
-        case 'Stop':
-            await record({
+        case 'Stop': {
+            const running = Array.isArray(input.background_tasks)
+                ? backgroundAgents(input.background_tasks)
+                : undefined;
+            // Agents started before the hooks were installed sent no SubagentStart. When a
+            // running one is recorded and no id matches, the ids are of another kind: skip.
+            const known = running?.length ? ((await readSession(root, id))?.agents ?? []) : [];
+            const isKnown = (a: { id: string }): boolean => known.some((k) => k.id === a.id);
+            const comparable = running?.some(isKnown) || !known.some((k) => k.status === 'running');
+            const missed = comparable ? (running ?? []).filter((a) => !isKnown(a)) : [];
+            await record(...missed.map((a): JournalEvent => ({ e: 'agent', ...a })), {
                 e: 'turn',
                 text: storedText(str(input.last_assistant_message)),
-                ...(Array.isArray(input.background_tasks)
-                    ? { running: backgroundAgentIds(input.background_tasks) }
-                    : {}),
+                ...(running ? { running: running.map((a) => a.id) } : {}),
             });
             return null;
+        }
         case 'SessionEnd':
             // `claude mcp add` and the like end a session that never started.
             if ((await readSession(root, id)) === null) return null;
@@ -145,12 +153,12 @@ export async function sessionHook(
     }
 }
 
-/** Ids of the background tasks that are agents (shells and monitors have no agent_type). */
-function backgroundAgentIds(tasks: unknown[]): string[] {
+/** The background tasks that are agents (shells and monitors have no agent_type). */
+function backgroundAgents(tasks: unknown[]): Array<{ id: string; type: string }> {
     return tasks
         .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
-        .filter((t) => str(t.agent_type) !== '')
-        .map((t) => str(t.id));
+        .map((t) => ({ id: str(t.id), type: str(t.agent_type) }))
+        .filter((a) => a.id !== '' && a.type !== '');
 }
 
 function context(hookEventName: string, additionalContext: string): object {
@@ -161,7 +169,11 @@ function context(hookEventName: string, additionalContext: string): object {
 export function requestList(requests: readonly SessionRequest[]): string {
     const shown = requests
         .slice(0, LISTED_REQUESTS)
-        .map((r) => `${r.id} "${oneLine(r.text, REQUEST_CHARS)}"`);
+        .map(
+            (r) =>
+                `${r.id} "${oneLine(r.text, REQUEST_CHARS)}"` +
+                (r.waiting ? ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})` : '')
+        );
     const more = requests.length - shown.length;
     return shown.join('; ') + (more > 0 ? ` (+${more} more)` : '');
 }
@@ -179,9 +191,11 @@ export async function promptContext(
 ): Promise<string | null> {
     const session = shortId(view.id);
     const current = view.requests.find((r) => r.key === key);
-    const earlier = openRequests(view).filter((r) => r.key !== key);
+    const others = openRequests(view).filter((r) => r.key !== key);
+    const earlier = others.filter((r) => !r.waiting);
+    const waiting = others.filter((r) => r.waiting);
     const running = view.agents.some((a) => a.status === 'running');
-    if (earlier.length === 0 && !running && !announce) return null;
+    if (others.length === 0 && !running && !announce) return null;
     const lines = [`Rulebook session journal "${session}": this prompt is ${current?.id}.`];
     if (announce) {
         lines.push(
@@ -193,6 +207,11 @@ export async function promptContext(
         lines.push(
             `Still open from before: ${requestList(earlier)}. Finish them too, or close what is done: ` +
                 `rulebook_session {action:"checkpoint", session:"${session}", done:["${earlier[0].id}: outcome"]}.`
+        );
+    }
+    if (waiting.length > 0) {
+        lines.push(
+            `${requestList(waiting)}. If this prompt answers one, go on with it; if not, remind them in one line.`
         );
     }
     if (running) lines.push(`Agents running: ${await agentList(view)}.`);

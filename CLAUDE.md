@@ -43,12 +43,13 @@ Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits.
 ## Session continuity
 Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line (tool without `checkpoint`? `rulebook session --help`):
 - Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each. Multi-phase work also gets a `rulebook_task`.
-- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours.
+- At the end of a block of work (not every commit): `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours.
+- Before you stop for the operator's answer: `wait:["r3: what you asked"]`.
 - Told that requests are open? Finish or close them; the operator never has to repeat one.
-- Unfinished session and the operator says continue: `resume`, check the disk, go on. No handoff files.
+- Unfinished session and the operator says continue: `resume`, check the disk, go on. Handoff files only on request.
 
 ## Techniques (work that comes back gets better)
-A technique is a kind of work: a stage, a procedure, a deliverable. `rulebook_memory {kind:"learning"}` or `rulebook learn`:
+A technique is a kind of work: a stage, a procedure, a deliverable. `rulebook_memory {kind:"learning"}` or `rulebook learn`, unless the project names its own place for lessons:
 - Before it: `brief`. Start from its accepted reference, follow its skill, run its checks.
 - After a correction or a hard-won cause: `add` with `technique`, cause and fix, `check` (how the next run catches it), `proven` only if seen working.
 - Result accepted by the operator: `add` with `reference:true`.

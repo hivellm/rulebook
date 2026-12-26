@@ -29,7 +29,16 @@ const SHORT_ID = 8;
 export type JournalEvent =
     | { e: 'start'; source: string; pid?: number; transcript?: string }
     /** `auto`: a typed prompt, closed by the end of its turn when it was the only one pending. */
-    | { e: 'request'; key: string; text: string; auto?: boolean; from?: string }
+    | {
+          e: 'request';
+          key: string;
+          text: string;
+          auto?: boolean;
+          from?: string;
+          waiting?: string;
+      }
+    /** The request cannot go on before the operator answers `needs`. */
+    | { e: 'wait'; id: string; needs: string }
     | { e: 'done'; id: string; outcome?: string }
     | { e: 'note'; text: string }
     /** Something that stays true: a rule of the operator, a decision, whose files are whose. */
@@ -56,6 +65,8 @@ export interface SessionRequest {
     auto: boolean;
     outcome?: string;
     from?: string;
+    /** What the operator still has to answer. */
+    waiting?: string;
 }
 
 export interface KeptFact {
@@ -128,7 +139,7 @@ export function storedText(text: string, max = TEXT_MAX): string {
 
 export function requestEvent(
     text: string,
-    extra: { auto?: boolean; from?: string } = {}
+    extra: { auto?: boolean; from?: string; waiting?: string } = {}
 ): Extract<JournalEvent, { e: 'request' }> {
     // A typed prompt may hold a pasted log; a registered request is what someone must act on.
     const stored = storedText(text, extra.auto ? TEXT_MAX : Infinity);
@@ -215,8 +226,16 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     open: true,
                     auto: event.auto === true,
                     ...(event.from ? { from: event.from } : {}),
+                    ...(event.waiting ? { waiting: event.waiting } : {}),
                 });
                 break;
+            case 'wait': {
+                const request = view.requests.find((r) => r.id === event.id);
+                if (!request) break;
+                request.waiting = event.needs;
+                request.auto = false; // the end of the turn that asks does not answer it
+                break;
+            }
             case 'done': {
                 const request = view.requests.find((r) => r.id === event.id);
                 if (request) close(request, event.outcome);
@@ -288,15 +307,17 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
 
 /**
  * A stopped agent sends no event, so the end of a turn is used to notice it:
- * no background agent reported means none is running. Ids are trusted only when
- * at least one of them is known here.
+ * no background agent reported means none is running. One that ended its own
+ * turn to wait for a job is still reported, so it is running. Ids are trusted
+ * only when at least one of them is known here.
  */
 function settleAgents(agents: SessionAgent[], running: string[] | undefined): void {
     if (!running) return;
     const known = agents.some((a) => running.includes(a.id));
     if (running.length > 0 && !known) return;
     for (const a of agents) {
-        if (a.status === 'running' && !running.includes(a.id)) a.status = 'done';
+        if (running.includes(a.id)) a.status = 'running';
+        else if (a.status === 'running') a.status = 'done';
     }
 }
 
@@ -443,6 +464,8 @@ export interface CheckpointInput {
     add?: string[];
     /** `r3` or `r3: outcome`; `k2` drops a kept fact. */
     done?: string[];
+    /** `r3: what the operator has to answer`; also for a request of this same call. */
+    wait?: string[];
     keep?: string[];
     note?: string;
 }
@@ -470,12 +493,31 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
         const outcome = match[2] ? storedText(match[2], Infinity) : undefined;
         events.push({ e: 'done', id: request.id, ...(outcome ? { outcome } : {}) });
     }
-    for (const text of input.add ?? []) if (text.trim()) events.push(requestEvent(text));
+    let requests = existing?.requests.length ?? 0;
+    for (const text of input.add ?? []) {
+        if (!text.trim()) continue;
+        events.push(requestEvent(text));
+        requests++;
+    }
+    for (const entry of input.wait ?? []) {
+        const match = entry.trim().match(DONE_ENTRY);
+        const needs = match?.[2]?.trim();
+        const known = match && /^r/i.test(match[1]) && Number(match[1].slice(1)) <= requests;
+        if (!known || !needs) {
+            throw new Error(`cannot wait on "${entry}"; use "r3: what the operator has to answer"`);
+        }
+        const id = match[1].toLowerCase();
+        if (existing?.requests.some((r) => r.id === id && !r.open)) {
+            throw new Error(`${id} is closed; add what is left as a new request`);
+        }
+        events.push({ e: 'wait', id, needs: storedText(needs, Infinity) });
+    }
     for (const text of input.keep ?? []) {
         if (text.trim()) events.push({ e: 'keep', text: storedText(text, Infinity) });
     }
     if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note, Infinity) });
-    if (events.length === 0) throw new Error('checkpoint requires add, done, keep or summary');
+    if (events.length === 0)
+        throw new Error('checkpoint requires add, done, wait, keep or summary');
     if (!existing) events.unshift({ e: 'start', source: 'manual' });
     await appendEvents(root, id, events);
     return (await readSession(root, id))!;
@@ -520,7 +562,12 @@ export async function resumeSession(
     );
     const events: JournalEvent[] = target ? [] : [{ e: 'start', source: 'manual' }];
     for (const r of openRequests(from)) {
-        events.push(requestEvent(r.text, { from: `${shortId(from.id)}/${r.id}` }));
+        events.push(
+            requestEvent(r.text, {
+                from: `${shortId(from.id)}/${r.id}`,
+                ...(r.waiting ? { waiting: r.waiting } : {}),
+            })
+        );
     }
     for (const a of agents) {
         if (a.status === 'done') continue;

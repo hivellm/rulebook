@@ -207,6 +207,7 @@ export async function learnBriefCommand(
             const marks = [l.seen > 1 ? `seen ${l.seen}×` : '', l.proven ? '' : 'not proven yet'];
             const note = marks.filter(Boolean).join(', ');
             log(`  - ${l.title}${note ? ` (${note})` : ''}  [${l.id}]`);
+            if (l.lesson) log(`    ${l.lesson}`);
             log(`    check: ${l.check}`);
         }
     };

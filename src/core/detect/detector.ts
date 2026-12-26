@@ -1,7 +1,14 @@
+import { execFile } from 'child_process';
 import path from 'path';
 import { existsSync } from 'fs';
 import { readdir } from 'fs/promises';
-import { fileExists, findFiles, readFile, readJsonFile } from '../../utils/file-system.js';
+import { promisify } from 'util';
+import {
+    fileExists,
+    findFiles as globFiles,
+    readFile,
+    readJsonFile,
+} from '../../utils/file-system.js';
 import type {
     DetectionResult,
     LanguageDetection,
@@ -12,6 +19,28 @@ import type {
     MonorepoDetection,
 } from '../../types.js';
 import { LIBRARY_REGISTRY } from './library-registry.js';
+
+/**
+ * Files of the project itself. In a git repository, ignored files and
+ * submodules (installed tools, vendored code) do not count: they say nothing
+ * about the language the project is written in.
+ */
+async function findFiles(pattern: string, cwd: string): Promise<string[]> {
+    const files = await globFiles(pattern, cwd);
+    if (files.length === 0) return files;
+    const extensions = [...new Set(files.map((f) => `*${path.extname(f)}`))];
+    try {
+        const { stdout } = await promisify(execFile)(
+            'git',
+            ['ls-files', '-z', '-co', '--exclude-standard', '--', ...extensions],
+            { cwd, maxBuffer: 256 * 1024 * 1024, windowsHide: true }
+        );
+        const own = new Set(stdout.split('\0'));
+        return files.filter((f) => own.has(path.relative(cwd, f).replace(/\\/g, '/')));
+    } catch {
+        return files; // not a git repository, or no git
+    }
+}
 
 export async function detectProject(cwd: string = process.cwd()): Promise<DetectionResult> {
     const languages = await detectLanguages(cwd);

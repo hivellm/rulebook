@@ -487,12 +487,20 @@ sessionCommand
     .option('--add <request>', 'Register a request (repeatable)', repeatable)
     .option('--done <rN: outcome>', 'Close a request (repeatable)', repeatable)
     .option(
+        '--wait <rN: question>',
+        'The request waits for this answer of the operator (repeatable)',
+        repeatable
+    )
+    .option(
         '--keep <fact>',
         'A rule, decision or file owner that stays valid (repeatable)',
         repeatable
     )
     .option('--summary <text>', 'Current state and next step')
-    .option('--json', 'Read {"add":[],"done":[],"keep":[],"summary":""} from stdin instead')
+    .option(
+        '--json',
+        'Read {"add":[],"done":[],"wait":[],"keep":[],"summary":""} from stdin instead'
+    )
     .action(async (id: string, options: CheckpointOptions & { json?: boolean }) => {
         const { sessionCheckpointCommand } = await import('./cli/commands/session.js');
         process.exitCode = await sessionCheckpointCommand(id, options);
@@ -819,6 +827,7 @@ const learnCommand = program.command('learn').description('Capture and promote l
 
 learnCommand
     .command('capture')
+    .alias('add')
     .description('Capture a learning')
     .option('--title <title>', 'Learning title')
     .option('--content <content>', 'Learning content')

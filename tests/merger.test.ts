@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeAgents, mergeFullAgents } from '../src/core/merger';
+import { mergeAgents, mergeFullAgents, replaceAgentsBlock } from '../src/core/merger';
 import type { ExistingAgentsInfo, ProjectConfig } from '../src/types';
 
 describe('merger', () => {
@@ -12,6 +12,29 @@ describe('merger', () => {
         strictDocs: true,
         generateWorkflows: true,
     };
+
+    describe('replaceAgentsBlock', () => {
+        const block = '<!-- RULEBOOK:START -->\n# New\n<!-- RULEBOOK:END -->';
+        const old = '<!-- RULEBOOK:START -->\n# Old\n<!-- RULEBOOK:END -->';
+
+        it('keeps the project text above and below the block', () => {
+            const merged = replaceAgentsBlock(`# Entry point\n\n${old}\n\n## Ours\n`, block + '\n');
+            expect(merged).toBe(`# Entry point\n\n${block}\n\n## Ours\n`);
+            expect(replaceAgentsBlock(merged, block + '\n')).toBe(merged);
+        });
+
+        it('puts the block on top of a file that has none', () => {
+            expect(replaceAgentsBlock('# Hand-written\n', block)).toBe(
+                `${block}\n\n# Hand-written\n`
+            );
+        });
+
+        it('drops language and module blocks that old versions embedded', () => {
+            const legacy = `${old}\n\n<!-- RUST:START -->\nx\n<!-- RUST:END -->\n\n<!-- OURS:START -->\ny\n<!-- OURS:END -->\n`;
+            const merged = replaceAgentsBlock(legacy, block);
+            expect(merged).toBe(`${block}\n\n<!-- OURS:START -->\ny\n<!-- OURS:END -->\n`);
+        });
+    });
 
     describe('mergeAgents', () => {
         it('should replace existing RULEBOOK block', async () => {

@@ -8,6 +8,10 @@ import {
 } from './generators/generator.js';
 import fs from 'fs/promises';
 
+/** Language and module blocks that old versions embedded in AGENTS.md. */
+export const EMBEDDED_TEMPLATE_BLOCKS =
+    /<!--\s*(TYPESCRIPT|RUST|PYTHON|JAVASCRIPT|GO|JAVA|ELIXIR|CSHARP|PHP|SWIFT|KOTLIN|CPP|C|SOLIDITY|ZIG|ERLANG|DART|RUBY|SCALA|R|HASKELL|JULIA|LUA|ADA|SAS|LISP|OBJECTIVEC|SQL|VECTORIZER|SYNAP|CONTEXT7|GITHUB|PLAYWRIGHT|SUPABASE|NOTION|ATLASSIAN|SERENA|FIGMA|GRAFANA|AGENT_AUTOMATION):START\s*-->[\s\S]*?<!--\s*\1:END\s*-->\s*/gi;
+
 /**
  * Detect if AGENTS.md contains embedded templates (legacy mode)
  */

@@ -41,6 +41,12 @@ A turn that ends normally with the work half done also closes its request. The
 agent is told to add what is left as a new request (`add`); that part depends on
 the agent, not on the hook.
 
+### When a request waits for you
+
+An approval or a choice that only you can give is not unfinished work. The agent
+marks it with `wait:["r3: push to main?"]`: the request stays open past the end of
+the turn, is shown as waiting for you, and moves along with `resume`. `done` closes it.
+
 ### What stays valid
 
 `summary` says where the work stands and is replaced by the next one. `keep` is
@@ -78,15 +84,15 @@ rulebook session list          # last 14 days, with open requests (--all for eve
 rulebook session show <id>     # requests, agents, checkpoints and last message
 
 # For agents without the rulebook_session tool, or with one older than 8.0.0:
-rulebook session checkpoint <id> --add "…" --done "r3: outcome" --summary "state, next step"
-rulebook session checkpoint <id> --json < file.json   # {"add":[],"done":[],"keep":[],"summary":""}
+rulebook session checkpoint <id> --add "…" --done "r3: outcome" --wait "r4: question" --summary "state, next step"
+rulebook session checkpoint <id> --json < file.json   # {"add":[],"done":[],"wait":[],"keep":[],"summary":""}
 rulebook session resume <other id> --session <this id>
 ```
 
 | `rulebook_session` action | Parameters |
 |---|---|
 | `start` | — (the answer lists `unfinishedSessions`) |
-| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `keep`, `summary` |
+| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `wait` (`"r4: question"`), `keep`, `summary` |
 | `resume` | `session`, `from` |
 | `end` | `summary` (saved to `PLANS.md`) |
 

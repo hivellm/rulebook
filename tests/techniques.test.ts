@@ -106,6 +106,16 @@ describe('brief', () => {
         await expect(lm.capture('x', 'y', { reference: true })).rejects.toThrow(/technique/);
     });
 
+    it('takes a name with other word order or plural for the same technique', async () => {
+        await lm.capture('a', 'mask counts holes', { technique: 'compare-pictures', check: 'x' });
+        const second = await lm.capture('b', 'y', { technique: 'Picture compare' });
+        expect(second.technique).toBe('compare-pictures');
+        const brief = (await lm.brief('picture-compare'))!;
+        expect(brief.lessons).toHaveLength(2);
+        expect(brief.lessons.find((l) => l.title === 'a')!.lesson).toBe('mask counts holes');
+        expect(await lm.brief('compare')).toBeNull();
+    });
+
     it('says how many it left out when a technique has too many open lessons', async () => {
         for (let i = 0; i < 17; i++) await lesson(`lesson ${i}`);
         const brief = (await lm.brief('release'))!;

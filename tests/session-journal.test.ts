@@ -145,6 +145,38 @@ describe('requests', () => {
         expect(openRequests(view).map((r) => r.id)).toEqual(['r3']);
     });
 
+    it('a request that waits for the operator outlives its turn, and moves with resume', async () => {
+        await prompt(A, 'prepare the release');
+        await checkpoint(ROOT, { session: A, add: ['publish'], wait: ['r2: publish 8.0.0?'] });
+        await checkpoint(ROOT, { session: A, wait: ['r1: push to main?'] });
+        await stop(A, 'May I push?');
+        const view = (await readSession(ROOT, A))!;
+        expect(openRequests(view).map((r) => r.waiting)).toEqual([
+            'push to main?',
+            'publish 8.0.0?',
+        ]);
+        const text = (await prompt(A, 'yes'))!;
+        expect(text).toContain('r1 "prepare the release" (waits for the operator: push to main?)');
+        expect(text).toContain('If this prompt answers one');
+        expect(text).not.toContain('Still open from before');
+
+        const { session } = await resumeSession(ROOT, { session: B, from: A });
+        expect(session.requests[0].waiting).toBe('push to main?');
+    });
+
+    it('refuses to wait without a question, or on a request that is unknown or closed', async () => {
+        await checkpoint(ROOT, { session: A, add: ['x'], done: [] });
+        for (const wait of ['r1', 'r7: when?', 'k1: when?']) {
+            await expect(checkpoint(ROOT, { session: A, wait: [wait] })).rejects.toThrow(
+                'cannot wait on'
+            );
+        }
+        await checkpoint(ROOT, { session: A, done: ['r1: ok'] });
+        await expect(checkpoint(ROOT, { session: A, wait: ['r1: when?'] })).rejects.toThrow(
+            'r1 is closed'
+        );
+    });
+
     it('a request stays open while its background agent runs, then closes', async () => {
         await fire('SessionStart', A, { source: 'startup' });
         await prompt(A, 'refactor in parallel');
@@ -165,6 +197,20 @@ describe('requests', () => {
         await prompt(A, 'go');
         await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'researcher' });
         expect(await prompt(A, 'how is it going?')).toContain('Agents running: researcher.');
+    });
+
+    it('counts agents older than the hooks, and those that only wait for a job', async () => {
+        const task = (id: string) => ({ id, agent_type: 'producer' });
+        await fire('SubagentStart', A, { agent_id: 'new', agent_type: 'producer' });
+        await fire('SubagentStop', A, { agent_id: 'new', last_assistant_message: 'waiting' });
+        await stop(A, 'four at work', [task('new'), task('old'), { id: 'shell' }]);
+        const agents = (await readSession(ROOT, A))!.agents;
+        expect(agents.map((a) => [a.id, a.type, a.status])).toEqual([
+            ['new', 'producer', 'running'],
+            ['old', 'producer', 'running'],
+        ]);
+        await stop(A, 'all in');
+        expect((await readSession(ROOT, A))!.agents.every((a) => a.status === 'done')).toBe(true);
     });
 
     it('an agent stopped without an event is settled by the end of the turn', async () => {
@@ -478,7 +524,7 @@ describe('rulebook_session and rulebook session', () => {
         expect(await sessionListCommand({}, deps)).toBe(0);
         expect(await sessionShowCommand('aaaa', deps)).toBe(0);
         expect(lines.join('\n')).toContain('1 request(s), 1 open');
-        expect(lines.join('\n')).toContain('[ ] r1  port the parser');
+        expect(lines.join('\n')).toMatch(/\[ \] r1 .*\d:\d\d.* port the parser/);
         expect(await sessionShowCommand('nope', deps)).toBe(1);
     });
 

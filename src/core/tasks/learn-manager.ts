@@ -11,6 +11,7 @@ import {
     readLearnings,
     slugify,
     techniqueCounts,
+    techniqueKey,
     type TechniqueCount,
 } from './techniques.js';
 
@@ -31,6 +32,8 @@ export interface BriefLesson {
     title: string;
     /** The check, or the start of the lesson when none was recorded. */
     check: string;
+    /** The start of cause and fix, when `check` does not show it already. */
+    lesson?: string;
     seen: number;
     proven: boolean;
 }
@@ -64,6 +67,7 @@ const briefLesson = (l: Learning): BriefLesson => ({
     id: l.id,
     title: l.title,
     check: oneLine(l.check || l.content, 300),
+    ...(l.check ? { lesson: oneLine(l.content, 240) } : {}),
     seen: l.occurrences ?? 1,
     proven: l.proven === true,
 });
@@ -160,7 +164,9 @@ export class LearnManager {
     ): Promise<Learning> {
         const slug = slugify(title);
         const now = new Date().toISOString();
-        const technique = options.technique ? slugify(options.technique) : undefined;
+        const technique = options.technique
+            ? await this.techniqueName(options.technique)
+            : undefined;
         if (options.technique && !technique) {
             throw new Error(`Cannot derive a technique name from "${options.technique}"`);
         }
@@ -238,9 +244,17 @@ export class LearnManager {
         return techniqueCounts(await this.list());
     }
 
+    /** The slug of a technique: the one in use when only word order or a plural differs. */
+    private async techniqueName(name: string): Promise<string> {
+        const slug = slugify(name);
+        const known = (await this.techniques()).map((t) => t.name);
+        if (known.includes(slug)) return slug;
+        return known.find((k) => techniqueKey(k) === techniqueKey(slug)) ?? slug;
+    }
+
     /** What to read before working in a technique, or null when it is unknown. */
     async brief(name: string): Promise<TechniqueBrief | null> {
-        const technique = slugify(name);
+        const technique = await this.techniqueName(name);
         const own = (await this.list()).filter((l) => l.technique === technique && !l.retired);
         const skill = technique ? this.skillPath(technique) : '';
         const hasSkill = skill !== '' && existsSync(skill);

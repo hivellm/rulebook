@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Session journal.** Claude Code hooks record every prompt (as a request `r1`, `r2`, …), subagent and turn in `.rulebook/sessions/<session-id>.jsonl`: one append-only file per session, flushed to disk at each event, git-ignored. Overlapping requests stay open and are recalled on every prompt until closed; a lone prompt closes with its turn. The hooks never block and do not run on tool calls. Guide: `docs/guides/session-journal.md`.
-- **Continue any session from another.** A new session is told what others left unfinished (crash, power cut, `/clear`, change of account); `rulebook_session {action:"resume", session, from}` moves the open work over with its checkpoints, agent reports and transcript path. `{action:"checkpoint", session, add?, done?, keep?, summary?}` records progress, and `keep` the rules and decisions the next session needs; `start` lists `unfinishedSessions`.
+- **Continue any session from another.** A new session is told what others left unfinished (crash, power cut, `/clear`, change of account); `rulebook_session {action:"resume", session, from}` moves the open work over with its checkpoints, agent reports and transcript path. `{action:"checkpoint", session, add?, done?, wait?, keep?, summary?}` records progress, `keep` the rules and decisions the next session needs, and `wait` a request that needs the operator's answer; `start` lists `unfinishedSessions`.
 - **Techniques: work that comes back gets better.** A learning can belong to a technique (`release`, `migration`, any kind of work the project repeats) and carry the `check` that catches it next time and whether the fix is `proven`; `reference` marks a result the operator accepted, to start from. `rulebook_memory {kind:"learning", action:"brief", technique}` (or `rulebook learn brief`) returns what to read before that work. Lessons seen twice go into one skill per technique, `.claude/skills/<technique>/SKILL.md`, and one that returns after that is flagged as needing a test, script or hook. `retire` takes a lesson out of force. The session start names the project's techniques, and a prompt that names one brings its checks along, once per session. Guide: `docs/guides/techniques.md`.
 - **`rulebook session list [--all]`, `show <id>`, `checkpoint <id>` and `resume <from> --session <id>`.**
 
@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`rulebook update` keeps its `.gitignore` block where it is.** It moved the block to the end, which cancelled the project's own exceptions written below it.
+- **`rulebook update` keeps the project's own text in AGENTS.md.** It rewrote the whole file and dropped, without a backup, what was written above or below the generated block.
+- **Language detection counts only the project's own files.** Git-ignored files and submodules (installed tools, vendored code) could add a language the project does not use.
 
 ## [7.7.0] - 2026-12-08
 

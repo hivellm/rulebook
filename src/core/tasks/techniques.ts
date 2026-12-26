@@ -86,6 +86,9 @@ const words = (text: string): string =>
         .map((w) => (w.length > 3 ? w.replace(/s$/, '') : w))
         .join('-')}-`;
 
+/** The same for "compare-pictures" and "picture-compare": one technique, two spellings. */
+export const techniqueKey = (name: string): string => words(name).split('-').sort().join('-');
+
 /**
  * The lessons of the techniques a prompt names, except those already `briefed`.
  * A session told only that techniques exist did the work without reading them,

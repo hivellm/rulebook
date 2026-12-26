@@ -7,6 +7,7 @@ import {
     generateModuleRules,
 } from './generators/generator.js';
 import {
+    EMBEDDED_TEMPLATE_BLOCKS,
     hasEmbeddedTemplates,
     migrateEmbeddedTemplates,
     replaceEmbeddedWithReferences,
@@ -86,6 +87,22 @@ export async function mergeModuleRules(
     }
 }
 
+const AGENTS_MD_BLOCK = /<!--\s*RULEBOOK:START\b[^>]*-->[\s\S]*?<!--\s*RULEBOOK:END\s*-->/;
+
+/**
+ * Put the generated block into an existing AGENTS.md. Text outside the block
+ * belongs to the project and stays as it is; a file without the block gets it
+ * on top. Language and module blocks that old versions embedded are dropped:
+ * their content lives in the specs now.
+ */
+export function replaceAgentsBlock(existing: string, generated: string): string {
+    const own = existing.replace(EMBEDDED_TEMPLATE_BLOCKS, '');
+    if (AGENTS_MD_BLOCK.test(own)) {
+        return own.replace(AGENTS_MD_BLOCK, () => generated.trim()).trimEnd() + '\n';
+    }
+    return [generated.trim(), own.trim()].filter(Boolean).join('\n\n') + '\n';
+}
+
 export async function mergeFullAgents(
     existing: ExistingAgentsInfo,
     config: ProjectConfig,
@@ -94,7 +111,8 @@ export async function mergeFullAgents(
     // Always use lean template — the procedural 6k-line output is deprecated.
     if (projectRoot) {
         const { generateLeanAgents } = await import('./generators/generator.js');
-        return await generateLeanAgents(config, projectRoot);
+        const generated = await generateLeanAgents(config, projectRoot);
+        return replaceAgentsBlock(existing.content ?? '', generated);
     }
 
     // Check if we need to migrate from embedded to modular

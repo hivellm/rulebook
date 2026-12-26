@@ -13,6 +13,9 @@ import path from 'path';
  */
 const SERVER = path.join(process.cwd(), 'dist', 'mcp', 'rulebook-server.js');
 const EXIT_AFTER_STDIN_CLOSE_MS = 100;
+// One slow sample on a loaded machine (120-230 ms seen) is noise; a server that
+// lingers is slow in every attempt.
+const ATTEMPTS = 5;
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'rulebook-mcp-lifecycle-'));
 const HOLD_TIMER = path.join(tmp, 'hold-timer.cjs');
@@ -61,8 +64,11 @@ function exitDelayAfterStdinClose(): Promise<{ ms: number; code: number | null }
 
 describe.skipIf(!existsSync(SERVER))('MCP server lifecycle (F-016)', () => {
     it('exits promptly when stdin closes while a timer holds the event loop', async () => {
-        const { ms, code } = await exitDelayAfterStdinClose();
+        let { ms, code } = await exitDelayAfterStdinClose();
+        for (let i = 1; i < ATTEMPTS && code === 0 && ms > EXIT_AFTER_STDIN_CLOSE_MS; i++) {
+            ({ ms, code } = await exitDelayAfterStdinClose());
+        }
         expect(code).toBe(0);
         expect(ms).toBeLessThanOrEqual(EXIT_AFTER_STDIN_CLOSE_MS);
-    }, 15000);
+    }, 55000);
 });

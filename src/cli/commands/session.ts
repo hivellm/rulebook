@@ -33,6 +33,7 @@ export interface SessionCommandDeps {
 export interface CheckpointOptions {
     add?: string[];
     done?: string[];
+    wait?: string[];
     keep?: string[];
     summary?: string;
 }
@@ -48,6 +49,9 @@ const STATE_COLOR: Record<SessionState, (s: string) => string> = {
     ended: chalk.gray,
     interrupted: chalk.yellow,
 };
+
+const waits = (r: { waiting?: string }): string =>
+    r.waiting ? chalk.yellow(` (waits for the operator: ${r.waiting})`) : '';
 
 const localTime = (iso: string): string => new Date(iso).toLocaleString();
 
@@ -71,7 +75,7 @@ export async function sessionListCommand(
             `${chalk.bold(shortId(view.id))}  ${STATE_COLOR[state](state)}  ${localTime(view.lastAt)}  ` +
                 `${view.requests.length} request(s), ${open.length} open`
         );
-        for (const r of open) log(`    ${r.id}  ${oneLine(r.text, 100)}`);
+        for (const r of open) log(`    ${r.id}  ${oneLine(r.text, 100)}${waits(r)}`);
     }
     return 0;
 }
@@ -79,7 +83,7 @@ export async function sessionListCommand(
 function logOpen(view: SessionView, log: (line: string) => void): void {
     const open = openRequests(view);
     log(`Session ${shortId(view.id)}: ${open.length} open request(s)`);
-    for (const r of open) log(`  ${r.id}  ${oneLine(r.text, 200)}`);
+    for (const r of open) log(`  ${r.id}  ${oneLine(r.text, 200)}${waits(r)}`);
     const kept = keptFacts(view);
     if (kept.length > 0) log(`Still valid: ${kept.length} fact(s)`);
     for (const k of kept) log(`  ${k.id}  ${oneLine(k.text, 100)}`);
@@ -96,12 +100,13 @@ export async function sessionCheckpointCommand(
             summary: note,
             add,
             done,
+            wait,
             keep,
         } = options.json
             ? (JSON.parse(await (deps.stdin ?? readStdin)()) as CheckpointOptions)
             : options;
         const root = deps.projectRoot ?? process.cwd();
-        logOpen(await checkpoint(root, { session, note, add, done, keep }), log);
+        logOpen(await checkpoint(root, { session, note, add, done, wait, keep }), log);
         return 0;
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));
@@ -148,7 +153,10 @@ export async function sessionShowCommand(
         log(chalk.bold('\nRequests') + (now ? ', as first written: the above is newer' : ''));
         for (const r of view.requests) {
             // Whole texts: this is where an agent checks what the next one will read.
-            log(`  [${r.open ? ' ' : 'x'}] ${r.id}  ${r.text}`);
+            log(
+                `  [${r.open ? ' ' : 'x'}] ${r.id}  ${chalk.gray(localTime(r.at))}  ${r.text}` +
+                    (r.open ? waits(r) : '')
+            );
             if (r.outcome) log(chalk.gray(`          ${r.outcome}`));
         }
         const kept = keptFacts(view);
