@@ -1,4 +1,4 @@
-# The operator takes a request for lost when he cannot see that it waits
+# The operator takes a request for lost when they cannot see that it waits
 **Source**: manual
 **Date**: 2026-12-26
 **Technique**: observe-sessions
