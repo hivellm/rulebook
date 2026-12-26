@@ -354,7 +354,7 @@ describe('checkpoint', () => {
             })
         );
         expect(await fire('SessionStart', A, { source: 'startup' })).toContain('release (1)');
-        expect(await prompt(A, 'what time is it, relea se?')).not.toContain('npm ci');
+        expect(await prompt(A, 'what time is it?')).toBeNull();
         expect(await prompt(A, 'Prepare the Releases, please')).toContain('check: npm ci passes');
         expect(await prompt(A, 'the release again')).not.toContain('npm ci');
         await fire('SessionStart', A, { source: 'compact' });
