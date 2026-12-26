@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING:** **`rulebook init` and `rulebook update` install the session journal hooks by default** (`SessionStart`, `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd`). Prompt and answer text is stored locally, with common credential shapes masked. Turn it off with `"sessions": {"journal": false}` in `.rulebook/rulebook.json` and run `rulebook update`. The hooks need `@hivehub/rulebook` 8.0.0 or later installed in the project or globally; otherwise `update` warns and skips them.
 - Generated CLAUDE.md gains a Session continuity section, and `orchestration.md` a section 8. Always-on context: Claude Code 1,203 → 1,371 tokens, AGENTS.md 828 → 874; MCP schema 6,190 → 6,663 bytes.
 
+### Fixed
+
+- **`rulebook update` keeps its `.gitignore` block where it is.** It moved the block to the end, which cancelled the project's own exceptions written below it.
+
 ## [7.7.0] - 2026-12-08
 
 ### Added

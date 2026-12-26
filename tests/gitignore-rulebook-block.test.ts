@@ -150,6 +150,20 @@ describe('rulebook .gitignore block', () => {
         expect(content.match(/^\/\.rulebook\/\*$/gm)).toHaveLength(1);
     });
 
+    it('keeps the block in place, so exceptions the project put below it still win', async () => {
+        const block = RULEBOOK_GITIGNORE_BLOCK.join('\n');
+        const original = `dist/\n\n${block}\n\n# Queue\n!/.rulebook/PRIORITIES.md\n`;
+        const file = path.join(projectRoot, '.gitignore');
+        await fs.writeFile(file, original);
+        await createConfigManager(projectRoot).ensureGitignore();
+        expect(await fs.readFile(file, 'utf-8')).toBe(original);
+
+        // An older block is upgraded where it stands.
+        await fs.writeFile(file, original.replace('!/.rulebook/changes/\n', ''));
+        await createConfigManager(projectRoot).ensureGitignore();
+        expect(await fs.readFile(file, 'utf-8')).toBe(original);
+    });
+
     it('is idempotent — a second run changes nothing', async () => {
         await fs.writeFile(path.join(projectRoot, '.gitignore'), 'dist/\n');
 

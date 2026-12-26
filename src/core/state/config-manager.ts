@@ -561,7 +561,9 @@ export class ConfigManager {
      *
      * The block is rewritten from scratch on every call — lines from any past
      * release are stripped first — so an existing project picks up newly added
-     * exceptions instead of being skipped by an "already correct" check.
+     * exceptions instead of being skipped by an "already correct" check. It is
+     * rewritten in place: in a .gitignore the last match wins, so a project's
+     * own exceptions below the block must stay below it.
      */
     async ensureGitignore(): Promise<void> {
         const gitignorePath = join(this.projectRoot, '.gitignore');
@@ -571,17 +573,20 @@ export class ConfigManager {
                 ? await readFileAsync(gitignorePath, 'utf-8')
                 : '';
 
-            const kept = existing
-                .split('\n')
-                .filter((line) => !RULEBOOK_MANAGED_GITIGNORE_LINES.has(line.trim()));
-
-            // Drop the blank lines the removal may have left dangling at the end.
-            while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
-
+            const lines = existing.split('\n');
+            const header = lines.findIndex((line) =>
+                line.trim().startsWith('# Rulebook - ignore runtime data')
+            );
+            const at = header === -1 ? lines.length : header;
+            const own = (part: string[]): string =>
+                part
+                    .filter((line) => !RULEBOOK_MANAGED_GITIGNORE_LINES.has(line.trim()))
+                    .join('\n')
+                    .trim();
             const rebuilt =
-                (kept.length > 0 ? kept.join('\n') + '\n\n' : '') +
-                RULEBOOK_GITIGNORE_BLOCK.join('\n') +
-                '\n';
+                [own(lines.slice(0, at)), RULEBOOK_GITIGNORE_BLOCK.join('\n'), own(lines.slice(at))]
+                    .filter(Boolean)
+                    .join('\n\n') + '\n';
 
             if (rebuilt !== existing) {
                 await writeFileAsync(gitignorePath, rebuilt);

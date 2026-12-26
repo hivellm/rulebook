@@ -315,6 +315,15 @@ describe('checkpoint', () => {
 });
 
 describe('when it stays out of the way', () => {
+    it('keeps no record of a session that only ended, and lists no empty one', async () => {
+        await fire('SessionEnd', A, { reason: 'other' });
+        expect(files.has(journalFile(A))).toBe(false);
+        await fire('SessionStart', A, { source: 'startup' });
+        const lines: string[] = [];
+        await sessionListCommand({}, { projectRoot: ROOT, log: (l) => void lines.push(l) });
+        expect(lines).toEqual(['No session in the last 14 days.']);
+    });
+
     it('writes nothing when turned off, without .rulebook/, or for a subagent prompt', async () => {
         const off = { config: { sessions: { journal: false } } };
         await fire('UserPromptSubmit', A, { prompt: 'x' }, off);

@@ -40,7 +40,11 @@ export async function sessionListCommand(
     deps: SessionCommandDeps = {}
 ): Promise<number> {
     const log = deps.log ?? console.log;
-    const sessions = await listSessions(deps.projectRoot ?? process.cwd(), { all: options.all });
+    const listed = await listSessions(deps.projectRoot ?? process.cwd(), { all: options.all });
+    // Opened and closed without a word: nothing to show.
+    const sessions = listed.filter(
+        ({ view }) => view.requests.length + view.agents.length + view.notes.length > 0
+    );
     if (sessions.length === 0) {
         log(options.all ? 'No session recorded.' : `No session in the last ${RECENT_DAYS} days.`);
         return 0;

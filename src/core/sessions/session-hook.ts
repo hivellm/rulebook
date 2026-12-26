@@ -118,6 +118,8 @@ export async function sessionHook(
             });
             return null;
         case 'SessionEnd':
+            // `claude mcp add` and the like end a session that never started.
+            if ((await readSession(root, id)) === null) return null;
             await record({ e: 'end', reason: str(input.reason) || 'other' });
             return null;
         default:
