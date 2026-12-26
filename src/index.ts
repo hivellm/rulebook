@@ -457,6 +457,20 @@ teamCommand
         process.exitCode = await teamStatusCommand(options);
     });
 
+// How the operator works, in every project (v8).
+program
+    .command('operator [action] [rule]')
+    .description('How you work, for every project: show it, or operator add "<rule>"')
+    .action(async (action?: string, rule?: string) => {
+        const { operatorCommand } = await import('./cli/commands/operator.js');
+        if (action !== undefined && (action !== 'add' || rule === undefined)) {
+            console.log('Usage: rulebook operator | rulebook operator add "<rule>"');
+            process.exitCode = 1;
+            return;
+        }
+        process.exitCode = await operatorCommand(rule);
+    });
+
 // Session journal (v8): what each agent session was asked, did and left open.
 const sessionCommand = program
     .command('session')

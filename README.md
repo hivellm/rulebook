@@ -233,7 +233,7 @@ Small Claude Code hooks record every prompt, subagent and turn in
 Requests that overlap stay open, and the agent is reminded of them until each one
 is closed. A new session is told what other sessions left unfinished; say
 "continue" and it takes the work over, also after a crash, a power cut or a
-change of account. The hooks do not run on tool calls, and only hold the end of a turn once, when something learned is not written down.
+change of account. The hooks do not run on tool calls, and only hold the end of a turn, once, when something learned is not written down or a request is open that waits for nobody. Rules of yours that hold in every project go in one file: [How you work](docs/guides/operator.md).
 
 ```bash
 rulebook session list        # sessions with their open requests

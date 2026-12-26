@@ -1,4 +1,5 @@
 import { existsSync, promises as fs } from 'fs';
+import { operatorPath } from './operator.js';
 import os from 'os';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -59,8 +60,8 @@ export type JournalEvent =
     /** Another session took over everything that was open. */
     | { e: 'moved'; to: string }
     | { e: 'restate'; id: string; text: string }
-    /** The end of a turn was held once, because something learned was not written down. */
-    | { e: 'gate' }
+    /** The end of a turn was held once: something learned not written down, or open requests. */
+    | { e: 'gate'; learning?: boolean; open?: string[] }
     | { e: 'end'; reason: string };
 
 type StoredEvent = JournalEvent & { t: string };
@@ -129,6 +130,8 @@ export interface SessionView {
     finishedSinceLearned: SessionRequest[];
     /** The end of a turn was already held for what is due now. */
     gated: boolean;
+    /** Open requests a turn was already held for. */
+    heldFor: string[];
     /** What it wrote down, as it said it. */
     learned: Array<{ at: string; text: string }>;
     /** A reminder between prompts is due: a turn ended since the last signal, none was given. */
@@ -237,6 +240,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         compactionsSinceLearned: 0,
         finishedSinceLearned: [],
         gated: false,
+        heldFor: [],
         learned: [],
         nudgeDue: false,
     };
@@ -308,7 +312,8 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 if (unrecorded(view).length === 0) view.nudgeDue = false;
                 break;
             case 'gate':
-                view.gated = true;
+                if (event.learning !== false) view.gated = true;
+                view.heldFor.push(...(event.open ?? []));
                 break;
             case 'nudge':
                 nudged = true;
@@ -632,7 +637,7 @@ export interface CheckpointInput {
 function isWrittenDown(root: string, text: string): boolean {
     if (/\b(nothing new|nada (de )?novo)\b/i.test(text)) return true;
     const words = text.split(/\s+/);
-    // Folder names may have spaces: a path is up to five words.
+    // The operator's own file is outside the project. Folder names may have spaces: a path is up to five words.
     return words.some((_, i) =>
         [1, 2, 3, 4, 5].some((n) => {
             const name = words
@@ -642,6 +647,8 @@ function isWrittenDown(root: string, text: string): boolean {
             if (/^\d{4}-\d\d-\d\dT/.test(name)) {
                 return existsSync(path.join(root, '.rulebook', 'learnings', `${name}.md`));
             }
+            if (/^(~[\\/]\.claude[\\/])?operator\.md$/.test(name))
+                return existsSync(operatorPath());
             return (
                 /[^\s.]\.\w+$/.test(name) &&
                 existsSync(path.isAbsolute(name) ? name : path.join(root, name))

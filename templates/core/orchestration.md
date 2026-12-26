@@ -249,7 +249,7 @@ Close-out follows the release, not each task:
 
 Hooks write `.rulebook/sessions/<session-id>.jsonl`: prompts (as requests `r1`,
 `r2`, …), subagents with their final report, the last message of each turn. Each
-event is on disk before work goes on. The hooks hold the end of a turn only once, for something learned that is not written down; what they cannot
+event is on disk before work goes on. The hooks hold the end of a turn only once, for something learned that is not written down or a request that waits for nobody; what they cannot
 know is yours to record with `rulebook_session`.
 
 - **Closing.** A lone prompt closes when its turn ends with no agent running.

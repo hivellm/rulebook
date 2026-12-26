@@ -24,6 +24,7 @@ import {
     type SessionRequest,
     type SessionView,
 } from './journal.js';
+import { operatorContext } from './operator.js';
 import { promptTechniques, techniqueLine } from '../tasks/techniques.js';
 import {
     dueLine,
@@ -37,9 +38,9 @@ import type { RulebookConfig } from '../../types.js';
 /**
  * The `session` hook (v8): one handler for the six Claude Code events the
  * session journal needs. It records and informs. It never blocks a prompt or an
- * agent, and holds the end of a turn in one case: something learned is not written
- * down and no agent is running. That happens once for the same debt, whatever the
- * answer (the retired v6 handoff held every turn over a threshold, docs/analysis/
+ * agent, and holds the end of a turn when no agent is running and either something
+ * learned is not written down or requests are open that wait for nobody. That
+ * happens once for the same debt or request, whatever the answer (the retired v6 handoff held every turn over a threshold, docs/analysis/
  * session-auto-cleanup/ F-003). It adds context at session start, and on a prompt only while earlier
  * requests or agents are open or when it names a technique for the first time,
  * so an ordinary question costs no tokens.
@@ -75,6 +76,8 @@ export interface SessionHookContext {
     config: Partial<RulebookConfig> | null;
     /** The Claude Code process: the hook's parent, since it runs without a shell. */
     pid?: number;
+    /** Where `.claude/operator.md` is; defaults to the user's home. */
+    home?: string;
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -131,7 +134,9 @@ export async function sessionHook(
             if (!view) return null;
             const others = (await listSessions(root)).filter((s) => s.view.id !== view.id);
             const techniques = await techniqueLine(root);
-            const parts = [await startContext(view, others), techniques, due(view)];
+            const operator = await operatorContext(ctx.home);
+            const session = await startContext(view, others, operator?.length);
+            const parts = [session, operator, techniques, due(view)];
             return context('SessionStart', parts.filter(Boolean).join('\n'));
         }
         case 'UserPromptSubmit': {
@@ -202,11 +207,25 @@ export async function sessionHook(
                 ...(input.stop_hook_active === true ? { held: true } : {}),
             });
             // Already held once for this turn, by this hook or another.
-            if (!remind || input.stop_hook_active === true || running?.length) return null;
+            if (input.stop_hook_active === true || running?.length) return null;
             const view = await readSession(root, id);
-            if (!view || view.gated || !learningDue(view)) return null;
-            await appendEvents(root, id, [{ e: 'gate' }]);
-            return { decision: 'block', reason: gateLine(owed(view), learning) };
+            if (!view) return null;
+            const lesson = remind && !view.gated && learningDue(view);
+            // A command in the background: the turn ends to wait for it.
+            const idle = Array.isArray(input.background_tasks) && !input.background_tasks.length;
+            const left =
+                idle && ctx.config?.sessions?.keepGoing !== false
+                    ? openRequests(view).filter((r) => !r.waiting && !view.heldFor.includes(r.id))
+                    : [];
+            if (!lesson && left.length === 0) return null;
+            await appendEvents(root, id, [
+                { e: 'gate', learning: lesson, open: left.map((r) => r.id) },
+            ]);
+            const reasons = [
+                left.length > 0 && keepGoingLine(left),
+                lesson && gateLine(owed(view), learning),
+            ];
+            return { decision: 'block', reason: reasons.filter(Boolean).join('\n') };
         }
         case 'SessionEnd':
             // `claude mcp add` and the like end a session that never started.
@@ -216,6 +235,14 @@ export async function sessionHook(
         default:
             return null;
     }
+}
+
+function keepGoingLine(open: readonly SessionRequest[]): string {
+    return (
+        `Still open and waiting for nobody: ${requestList(open)}. Go on with them now; what you can justify, decide yourself. ` +
+        'Done or replaced: close it (done). Only the operator can answer: wait:["r3: question"], and go on with the others. ' +
+        'The operator asked you to stop or pause: say so in one line and stop. This is asked once per request.'
+    );
 }
 
 /** The background tasks that are agents (shells and monitors have no agent_type). */
@@ -319,7 +346,9 @@ export async function promptContext(
 /** Context at session start: this session's id and open work, then what other sessions left. */
 export async function startContext(
     view: SessionView,
-    others: readonly ListedSession[]
+    others: readonly ListedSession[],
+    /** Characters the rest of the context takes. */
+    taken = 0
 ): Promise<string> {
     const session = shortId(view.id);
     const lines = [
@@ -329,7 +358,7 @@ export async function startContext(
     if (kept.length > 0) {
         const share = fairShare(
             kept.map((k) => k.text),
-            KEPT_TOTAL_CHARS
+            Math.max(KEPT_TOTAL_CHARS - taken, KEPT_TOTAL_CHARS / 2)
         );
         lines.push('Still valid:', ...kept.map((k) => `- ${k.id} ${oneLine(k.text, share)}`));
         const hint = keptHint(view);

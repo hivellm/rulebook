@@ -37,6 +37,9 @@ vi.mock('fs', async (importOriginal) => {
             files.delete(key(from)!);
         },
         stat: async () => ({ mtimeMs: Date.now() }),
+        writeFile: async (p: unknown, text: string) => {
+            files.set(key(p)!, text);
+        },
         open: async (p: unknown) => ({
             write: async (text: string) => {
                 files.set(key(p)!, (files.get(key(p)!) ?? '') + text);
@@ -78,6 +81,8 @@ import {
     sessionResumeCommand,
     sessionShowCommand,
 } from '../src/cli/commands/session';
+import { operatorCommand } from '../src/cli/commands/operator';
+import { readOperator } from '../src/core/sessions/operator';
 import { registerV7Tools } from '../src/mcp/tools/v7-tools';
 import type { ToolContext } from '../src/mcp/tools/context';
 
@@ -98,7 +103,12 @@ async function fire(
 ): Promise<string | null> {
     const out = (await sessionHook(
         { hook_event_name: event, session_id: session, ...fields },
-        { projectRoot: ROOT, config: options.config ?? null, pid: options.pid ?? LIVE_PID }
+        {
+            projectRoot: ROOT,
+            config: options.config ?? null,
+            pid: options.pid ?? LIVE_PID,
+            home: `${ROOT}/home`,
+        }
     )) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } } | null;
     if (out && 'decision' in out) return `HELD ${(out as unknown as { reason: string }).reason}`;
     if (out) expect(out.hookSpecificOutput.hookEventName).toBe(event);
@@ -654,6 +664,58 @@ describe('checkpoint', () => {
     });
 });
 
+describe('the way the operator works', () => {
+    const home = `${ROOT}/home`;
+
+    it('is one file for every project, given at the start of each session', async () => {
+        expect(await fire('SessionStart', A, { source: 'startup' })).not.toContain(
+            'operator works'
+        );
+        const lines: string[] = [];
+        const deps = { home, log: (l: string) => void lines.push(l) };
+        expect(await operatorCommand(undefined, deps)).toBe(0);
+        expect(lines.join(' ')).toContain('No rule yet');
+        expect(await operatorCommand('commit on main', deps)).toBe(0);
+        expect(await operatorCommand('- commit  on main', deps)).toBe(0);
+        expect(lines.at(-1)).toContain('Already in');
+        expect(await operatorCommand('answer in Portuguese', deps)).toBe(0);
+        expect(await operatorCommand('  ', deps)).toBe(1);
+
+        const text = await fire('SessionStart', B, { source: 'compact' });
+        expect(text).toMatch(/in every project .*operator\.md/);
+        expect(text).toContain('\n- commit on main\n- answer in Portuguese');
+        expect(text).not.toContain('# How I work');
+    });
+
+    it('cuts a file that is too long, and says where the whole is', async () => {
+        files.set(`${home}/.claude/operator.md`, `<!-- mine -->\n- ${'word '.repeat(1000)}`);
+        const rules = (await readOperator(home))!;
+        expect(rules.length).toBeLessThan(3200);
+        expect(rules).toMatch(/^- word .*…\n\(cut: the whole is in /s);
+    });
+
+    it('holds a turn once for each open request that waits for nobody', async () => {
+        await prompt(A, 'port the parser');
+        await checkpoint(ROOT, {
+            session: A,
+            add: ['write the guide', 'publish'],
+            wait: ['r3: publish now?'],
+        });
+        expect(await fire('Stop', A, { background_tasks: [{ id: 'sh1' }] })).toBeNull();
+        const held = (await stop(A, 'parser done'))!;
+        expect(held).toMatch(/^HELD Still open and waiting for nobody: .*"write the guide"/);
+        expect(held).not.toContain('publish');
+        expect(await stop(A)).toBeNull();
+        await checkpoint(ROOT, { session: A, add: ['port the tests'] });
+        expect(await stop(A)).toMatch(/nobody: r4 "port the tests"\./);
+
+        await checkpoint(ROOT, { session: B, add: ['x'] });
+        const off = { config: { sessions: { keepGoing: false } } };
+        expect(await fire('Stop', B, { background_tasks: [] }, off)).toBeNull();
+        expect(await fire('Stop', B, {})).toBeNull(); // what runs is not known
+    });
+});
+
 describe('when it stays out of the way', () => {
     it('keeps no record of a session that only ended, and lists no empty one', async () => {
         await fire('SessionEnd', A, { reason: 'other' });
@@ -679,7 +741,7 @@ describe('when it stays out of the way', () => {
         for (const event of SESSION_HOOK_EVENTS) {
             const out = await sessionHook(
                 { hook_event_name: event, session_id: A, prompt: 'x', agent_id: '' },
-                { projectRoot: ROOT, config: null }
+                { projectRoot: ROOT, config: null, home: `${ROOT}/home` }
             );
             expect(Object.keys(out ?? {}).filter((k) => k !== 'hookSpecificOutput')).toEqual([]);
         }

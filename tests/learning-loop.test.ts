@@ -11,7 +11,7 @@ import { parseLesson } from '../src/core/tasks/project-lessons';
 describe('learningSignal', () => {
     it.each([
         ['ficou excelente, anota isso no manual', 'asked'],
-        ['atualiza as diretivas pra isso nao acontecer mais', 'asked'],
+        ['atualiza as diretivas pra isso nao acontecer mais', 'rule'],
         ['update the docs with this', 'asked'],
         ['a asa da galinha ficou bem deformada', 'correction'],
         ['não gostei do cenário', 'correction'],
@@ -31,6 +31,12 @@ describe('learningSignal', () => {
         ['algumas escamas estao por baixo do pano erradamente', 'correction'],
         ['vc recorre muito ao python enquanto poderia ta criando ferramentas', 'correction'],
         ['e c ta parado pq carai ?', 'correction'],
+        ['sempre q eu mandar gerar tag e pra fazer no gitlab', 'rule'],
+        ['fala em pt-br, isso e uma diretiva', 'rule'],
+        ['bota isso como uma regra pros proximos ser assim', 'rule'],
+        ['never push without asking', 'rule'],
+        ['kd a versao final n acaba nunca ?', null],
+        ['c n me falha memoria ja foi pago', null],
         ['ficou muito bom, faz os outros', 'accepted'],
         ['essa iluminacao ficou incrivel', 'accepted'],
         ['gostei das referencias', 'accepted'],

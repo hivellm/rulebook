@@ -8,15 +8,22 @@ import type { LearningConfig } from './project-lessons.js';
  * corrections. Work that went by with nothing written down covers what they miss.
  */
 
-/** `asked`: the operator had to say "write this down", what the loop is there to avoid. */
-export type LearningSignal = 'asked' | 'correction' | 'accepted';
+/**
+ * `asked`: the operator had to say "write this down", what the loop is there to avoid.
+ * `rule`: a standing rule ("always", "never again"), which holds here or in every project.
+ */
+export type LearningSignal = 'asked' | 'rule' | 'correction' | 'accepted';
 
 const STATE =
     '(ficou|ficaram|ta|tao|esta|estao|ficando|continua)( (mui\\w*|bem|bastante|ainda|meio|tao|super|uma?|um pouco))*';
 const NOT = '(n|nao|nem)';
 
 const ASKED =
-    /\b(diretiv\w*|diretriz\w*|documentac\w*|manual|anota|registra|vira (uma )?skill|(update|fix) the (docs|documentation|rules|manual)|(write|note) (this|that|it) down|document (this|that|it))\b/;
+    /\b(documentac\w*|manual|anota|registra|vira (uma )?skill|(update|fix) the (docs|documentation|rules|manual)|(write|note) (this|that|it) down|document (this|that|it))\b/;
+
+/** Only a statement: "does it never end?" is no rule. */
+const RULE =
+    /\b(diretiv\w*|diretriz\w*|(sempre|toda vez) (q|que)|(e|ser|fala|faz|usa\w*|comita\w*) sempre|nunca|jamais|como (uma )?regra|na (sua )?memoria|de agora em diante|from now on|always|never|every time)\b/;
 
 const CORRECTION = new RegExp(
     '\\b(' +
@@ -64,6 +71,7 @@ export function learningSignal(prompt: string): LearningSignal | null {
         .toLowerCase()
         .replace(/\s+/g, ' ')
         .trim();
+    if (RULE.test(text) && !text.endsWith('?')) return 'rule';
     if (ASKED.test(text)) return 'asked';
     if (CORRECTION.test(text) || (!text.endsWith('?') && STILL.test(text))) return 'correction';
     return ACCEPTED.test(text) ? 'accepted' : null;
@@ -81,6 +89,7 @@ export function learningPlaces(config: LearningConfig): string {
 
 const HOW: Record<LearningSignal, string> = {
     asked: 'asks to write something down: do it in this block of work, in every place it belongs',
+    rule: 'reads as a standing rule. Follow it now and write it where it holds: only here, in the rules of this project; in every project, `rulebook operator add "…"` (~/.claude/operator.md). Already written and broken again? Make it a test, script or hook',
     correction:
         'reads as a correction. Fix it, then write down why it happened and what catches it next time, without being asked',
     accepted:

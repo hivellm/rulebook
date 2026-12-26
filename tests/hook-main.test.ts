@@ -128,8 +128,8 @@ describe.skipIf(!existsSync(HOOK_MAIN))('dist/cli/hook-main.js', () => {
         }
         expect(seen.has(path.join(process.cwd(), 'dist', 'index.js'))).toBe(false);
         expect(packages.has('commander')).toBe(false);
-        // 24 since v8: the session journal, its hook, the names of the techniques, the
+        // 25 since v8: the operator's own file, the session journal, its hook, the names of the techniques, the
         // project's own lessons and the learning loop.
-        expect(seen.size).toBeLessThan(25);
+        expect(seen.size).toBeLessThan(26);
     });
 });
