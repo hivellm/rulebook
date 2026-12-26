@@ -21,7 +21,7 @@ session, so parallel sessions never write the same file.
 |---|---|
 | `SessionStart` | start, process id, transcript path |
 | `UserPromptSubmit` | the prompt, as request `r1`, `r2`, … |
-| `SubagentStart` / `SubagentStop` | the agent and its final report |
+| `SubagentStart` / `SubagentStop` | the agent and its final report; not what Claude Code reports there of its own, such as the next prompt it suggests |
 | `Stop` | the last message of the turn |
 | `SessionEnd` | how the session ended |
 

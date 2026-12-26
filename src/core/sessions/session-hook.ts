@@ -237,15 +237,17 @@ export async function sessionHook(
                     return context('SubagentStart', `${technique.text}\n${AGENT_REPORT}`);
             }
             return null;
-        case 'SubagentStop':
-            if (str(input.agent_id)) {
-                await record({
-                    e: 'agent-done',
-                    id: str(input.agent_id),
-                    result: storedText(str(input.last_assistant_message)),
-                });
+        case 'SubagentStop': {
+            // Claude Code reports calls of its own here too (a summary, the next prompt
+            // it suggests). Those never started, and a suggestion reads like the operator.
+            const agent = str(input.agent_id);
+            const agents = agent ? (await readSession(root, id))?.agents : undefined;
+            if (agents?.some((a) => a.id === agent)) {
+                const result = storedText(str(input.last_assistant_message));
+                await record({ e: 'agent-done', id: agent, result });
             }
             return null;
+        }
         case 'Stop': {
             const running = Array.isArray(input.background_tasks)
                 ? backgroundAgents(input.background_tasks)

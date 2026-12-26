@@ -268,6 +268,15 @@ describe('requests', () => {
         );
     });
 
+    it('keeps nothing of an agent that never started', async () => {
+        // Claude Code reports its own calls the same way: the next prompt it
+        // suggests reads like a yes of the operator, which nobody gave.
+        await prompt(A, 'ship it when it is green');
+        await fire('SubagentStop', A, { agent_id: 'own', last_assistant_message: 'yes, push it' });
+        expect([...files.values()].join('\n')).not.toContain('yes, push it');
+        expect((await readSession(ROOT, A))!.agents).toEqual([]);
+    });
+
     it('an agent stopped without an event is settled by the end of the turn', async () => {
         await prompt(A, 'go');
         await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'researcher' });
