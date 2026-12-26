@@ -18,6 +18,7 @@ import {
     oneLine,
     openAgents,
     openRequests,
+    waitsForSession,
     readSession,
     requestEvent,
     shortId,
@@ -300,6 +301,7 @@ function keepGoingLine(open: readonly SessionRequest[]): string {
     return (
         `Still open and waiting for nobody: ${requestList(open)}. Go on with them now; what you can justify, decide yourself. ` +
         'Done or replaced: close it (done). Only the operator can answer: wait:["r3: question"], and go on with the others. ' +
+        'Another session has to do its part first: wait:["r3: session <name>: what it owes"]. ' +
         'The operator asked you to stop or pause: say so in one line and stop. This is asked once per request.'
     );
 }
@@ -346,9 +348,11 @@ export function requestList(requests: readonly SessionRequest[], turn = 0): stri
         (r) =>
             `${r.id} "${oneLine(currentText(r), REQUEST_CHARS)}"` +
             (r.waiting
-                ? r.waiting === r.text
-                    ? ' (waits for the operator)'
-                    : ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})`
+                ? waitsForSession(r)
+                    ? ` (waits for ${oneLine(r.waiting, REQUEST_CHARS)})`
+                    : r.waiting === r.text
+                      ? ' (waits for the operator)'
+                      : ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})`
                 : '')
     );
     const more = requests.length - shown.length;
@@ -386,7 +390,8 @@ export async function promptContext(
     const current = view.requests.find((r) => r.key === key);
     const others = openRequests(view).filter((r) => r.key !== key);
     const earlier = others.filter((r) => !r.waiting);
-    const waiting = others.filter((r) => r.waiting);
+    const waiting = others.filter((r) => r.waiting && !waitsForSession(r));
+    const elsewhere = others.filter(waitsForSession);
     const running = view.agents.some((a) => a.status === 'running');
     if (others.length === 0 && !running && !announce) return null;
     const lines = [`Rulebook session journal "${session}": this prompt is ${current?.id}.`];
@@ -409,6 +414,11 @@ export async function promptContext(
     if (waiting.length > 0) {
         lines.push(
             `${requestList(waiting)}. If this prompt answers one, go on with it; if not, remind them in one line.`
+        );
+    }
+    if (elsewhere.length > 0) {
+        lines.push(
+            `${requestList(elsewhere)}. When that part is done, go on, and say so: add:["${elsewhere[0].id}: state"].`
         );
     }
     if (running) {

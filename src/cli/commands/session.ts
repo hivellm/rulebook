@@ -25,6 +25,7 @@ import {
     systemProbe,
     unrecorded,
     waitingRequests,
+    waitsForSession,
     RECENT_DAYS,
     type SessionState,
     type SessionView,
@@ -61,6 +62,7 @@ const STATE_COLOR: Record<SessionState, (s: string) => string> = {
 
 const waits = (r: { text: string; waiting?: string }): string => {
     if (!r.waiting) return '';
+    if (waitsForSession(r)) return chalk.gray(` (waits for ${r.waiting})`);
     return chalk.yellow(` (waits for the operator${r.waiting === r.text ? '' : `: ${r.waiting}`})`);
 };
 

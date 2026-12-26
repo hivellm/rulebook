@@ -58,6 +58,10 @@ marks it with `wait:["r3: push to main?"]`: the request stays open past the end 
 the turn, is shown as waiting for you, and moves along with `resume`. `done` closes it.
 A question that belongs to no request goes in without an id: `wait:["delete the old files?"]`.
 
+Work can also wait for another session: `wait:["r3: session render: builds the engine"]`.
+The turn may end, you are not asked anything, and the news (`add:["r3: it is built"]`)
+makes it open work again.
+
 ### What stays valid
 
 `summary` says where the work stands and is replaced by the next one. `keep` is

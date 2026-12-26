@@ -924,6 +924,27 @@ describe('the way the operator works', () => {
         expect(await stop(A, 'ok')).toContain('port the parser');
     });
 
+    it('does not hold for the part of another session, nor show it as a question', async () => {
+        await prompt(A, 'open the editor');
+        await checkpoint(ROOT, {
+            session: A,
+            add: ['look at the light again'],
+            done: ['r1'],
+            wait: ['r2: session render: builds the engine'],
+        });
+        expect(await stop(A, 'The render session builds it.')).toBeNull();
+        const todo = () =>
+            JSON.parse(files.get(`${ROOT}/.rulebook/sessions/${A}.todo.json`)!).open.at(-1);
+        expect(todo()).toMatchObject({ now: 'session render: builds the engine' });
+        expect(todo()).not.toHaveProperty('waiting');
+        expect(await prompt(A, 'and now ?')).toMatch(
+            /r2 "look at the light again" \(waits for session render: builds the engine\)\. When/
+        );
+        // Its news ends the wait: from here on it is work of this session.
+        await checkpoint(ROOT, { session: A, add: ['r2: the engine is there'] });
+        expect(await stop(A)).toMatch(/nobody: .*r2 "the engine is there"/);
+    });
+
     it('holds a turn once for each open request that waits for nobody', async () => {
         await prompt(A, 'port the parser');
         await checkpoint(ROOT, {

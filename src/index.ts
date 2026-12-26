@@ -506,7 +506,7 @@ sessionCommand
     )
     .option(
         '--wait <rN: question>',
-        'The request waits for this answer of the operator (repeatable)',
+        'The request waits for this answer of the operator, or "rN: session <name>: what it owes" (repeatable)',
         repeatable
     )
     .option(

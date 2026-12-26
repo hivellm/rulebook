@@ -98,7 +98,7 @@ export interface SessionRequest {
     from?: string;
     /** Where it stands in the agent's words; `text` keeps the operator's. */
     now?: string;
-    /** What the operator still has to answer. */
+    /** What the operator still has to answer, or `session <name>: what it owes`. */
     waiting?: string;
     /** The operator corrected or accepted something here, and it is not written down yet. */
     signal?: LearningSignal;
@@ -354,6 +354,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 const request = view.requests.find((r) => r.id === event.id);
                 if (!request) break;
                 request.now = event.text;
+                if (waitsForSession(request)) request.waiting = undefined; // the news it waited for
                 request.auto = false; // registered as work: the end of a turn does not close it
                 break;
             }
@@ -557,8 +558,12 @@ export const workUnrecorded = (view: SessionView): boolean =>
 export const learningDue = (view: SessionView): boolean =>
     unrecorded(view).length > 0 || workUnrecorded(view);
 
+/** Another session has to do its part first: no question to the operator, and no reason to hold. */
+export const waitsForSession = (r: { waiting?: string }): boolean =>
+    /^(session|sess[aã]o) [^:?]{1,60}: /i.test(r.waiting ?? '');
+
 export const waitingRequests = (view: SessionView): SessionRequest[] =>
-    view.requests.filter((r) => r.open && r.waiting);
+    view.requests.filter((r) => r.open && r.waiting && !waitsForSession(r));
 
 export const keptFacts = (view: SessionView): KeptFact[] => view.kept.filter((k) => k.open);
 
@@ -589,8 +594,8 @@ export async function writeTodo(root: string, view: SessionView): Promise<void> 
             typed: r.typed,
             at: r.at,
             ...(r.title ? { title: r.title } : {}),
-            ...(r.now ? { now: r.now } : {}),
-            ...(r.waiting ? { waiting: r.waiting } : {}),
+            ...(waitsForSession(r) ? { now: r.waiting } : r.now ? { now: r.now } : {}),
+            ...(r.waiting && !waitsForSession(r) ? { waiting: r.waiting } : {}),
         }));
     const closed = view.requests.filter((r) => !r.open);
     const done = closed
@@ -760,7 +765,10 @@ export interface CheckpointInput {
     add?: string[];
     /** `r3` or `r3: outcome`; `k2` drops a kept fact. */
     done?: string[];
-    /** `r3: what the operator has to answer`, also for a request of this same call; or a question alone. */
+    /**
+     * `r3: what the operator has to answer`, also for a request of this same call; or a question
+     * alone. `r3: session <name>: what it owes` waits for another session.
+     */
     wait?: string[];
     keep?: string[];
     /** `r3: what was learned, file`; without an id it answers for all that is due. */
