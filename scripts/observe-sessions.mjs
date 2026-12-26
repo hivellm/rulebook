@@ -86,7 +86,8 @@ function scan(first) {
             const lines = text.slice(read.get(file) ?? 0, end).split('\n');
             read.set(file, end);
             // Claude Code opens and closes sessions of its own that never get a prompt.
-            if (!text.includes('"e":"request"')) continue;
+            // A script (`claude -p`) is not the operator.
+            if (!text.includes('"e":"request"') || text.includes('"e":"program"')) continue;
             for (const line of lines) {
                 let event;
                 try {
