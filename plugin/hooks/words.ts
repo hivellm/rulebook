@@ -6,6 +6,7 @@ export interface Words extends Readonly<Record<AgentState, string>> {
   readonly agents: string
   readonly noAgent: string
   readonly silent: string
+  readonly underWay: string
   readonly toDo: string
   readonly more: string
   readonly less: string
@@ -25,7 +26,8 @@ const EN: Words = {
   agents: 'Agents',
   noAgent: 'No agent at work.',
   silent: 'nothing done for',
-  toDo: 'To do',
+  underWay: 'Under way',
+  toDo: 'To do, nobody on it yet',
   more: 'Show the other',
   less: 'Show less',
   lastDone: 'Done last',
@@ -44,7 +46,8 @@ const PT: Words = {
   agents: 'Agentes',
   noAgent: 'Nenhum agente trabalhando.',
   silent: 'sem ação há',
-  toDo: 'Na fila',
+  underWay: 'Em andamento',
+  toDo: 'Na fila, ninguém ainda',
   more: 'Mostrar os outros',
   less: 'Mostrar menos',
   lastDone: 'Feito por último',

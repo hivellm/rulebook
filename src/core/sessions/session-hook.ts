@@ -2,6 +2,7 @@ import { classifiablePrompt } from '../typesafe/prompt-hook.js';
 import {
     adoptPrefixJournal,
     agentLabel,
+    agentWork,
     appendEvents,
     briefWork,
     copiedFrom,
@@ -28,6 +29,7 @@ import {
     workUnrecorded,
     type JournalEvent,
     type ListedSession,
+    type Returned,
     type SessionRequest,
     type SessionView,
 } from './journal.js';
@@ -70,6 +72,8 @@ const LISTED_SESSIONS = 3;
 const WORK_ASKED_EVERY = 8;
 const LONG_RUN_MINUTES = 30;
 const REQUEST_CHARS = 120;
+/** What the operator asked for, when a result is held against it. */
+const ASKED_CHARS = 400;
 /**
  * Kept facts are rules: they come back whole. Only when all of them together
  * pass this (Claude Code cuts hook context at 10,000 characters) are the longest cut.
@@ -77,6 +81,7 @@ const REQUEST_CHARS = 120;
 const KEPT_TOTAL_CHARS = 6000;
 
 const AGENT_REPORT =
+    'Your report goes through what the brief asks for, wish by wish: done or not, and how you saw it. ' +
     'End your report with what you learned that is not written there: cause, fix, check. Nothing new is an answer too.';
 
 export interface SessionHookContext {
@@ -164,13 +169,15 @@ export async function sessionHook(
             const prompt = classifiablePrompt(str(input.prompt));
             if (str(input.agent_id)) return null;
             if (prompt === null) {
+                const ids = [...str(input.prompt).matchAll(/<task-id>([^<]+)</g)].map((m) => m[1]);
                 // An agent came back between two prompts: a good moment for what is due, once.
                 const view = await readSession(root, id);
                 const outside = view && (await outsideLine(root, view));
                 const text = view?.nudgeDue ? due(view) : null;
                 if (text) await appendEvents(root, id, [{ e: 'nudge' }]);
-                if (!text && !outside) return null;
-                return context('UserPromptSubmit', [outside, text].filter(Boolean).join('\n'));
+                const back = view && ids.length > 0 ? (await agentWork(view, ids)).returned : [];
+                const parts = [outside, returnedLine(back), text].filter(Boolean);
+                return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
             }
             const taken = await takeOverLine(root, id);
             const program = await startedByProgram(str(input.transcript_path));
@@ -261,17 +268,22 @@ export async function sessionHook(
             // Work that came along was stopped where it was: the first prompt here may only
             // ask what is on the list.
             const arrived = (r: SessionRequest): boolean => !!r.from && view.prompts <= 1;
+            const goOn = ctx.config?.sessions?.keepGoing !== false && !paused(view, input);
+            const toHold = (r: SessionRequest): boolean =>
+                !r.waiting && !arrived(r) && !view.heldFor.includes(r.id);
+            const work = goOn && running ? await agentWork(view) : { returned: [], alone: [] };
+            const isBack = (r: SessionRequest): boolean =>
+                work.returned.some((b) => b.requests.includes(r));
             const left =
-                idle && ctx.config?.sessions?.keepGoing !== false && !paused(view, input)
-                    ? openRequests(view).filter(
-                          (r) => !r.waiting && !arrived(r) && !view.heldFor.includes(r.id)
-                      )
-                    : [];
-            if (!lesson && left.length === 0) return null;
+                goOn && idle ? openRequests(view).filter((r) => toHold(r) && !isBack(r)) : [];
+            const alone = work.alone.filter(toHold);
+            if (!lesson && left.length + alone.length + work.returned.length === 0) return null;
             await appendEvents(root, id, [
-                { e: 'gate', learning: lesson, open: left.map((r) => r.id) },
+                { e: 'gate', learning: lesson, open: [...left, ...alone].map((r) => r.id) },
             ]);
             const reasons = [
+                returnedLine(work.returned),
+                alone.length > 0 && aloneLine(alone),
                 left.length > 0 && keepGoingLine(left),
                 lesson && gateLine(owed(view), learning),
             ];
@@ -303,6 +315,30 @@ function keepGoingLine(open: readonly SessionRequest[]): string {
         'Done or replaced: close it (done). Only the operator can answer: wait:["r3: question"], and go on with the others. ' +
         'Another session has to do its part first: wait:["r3: session <name>: what it owes"]. ' +
         'The operator asked you to stop or pause: say so in one line and stop. This is asked once per request.'
+    );
+}
+
+/** The operator's words come back with the result: "the agent says it is done" is no check. */
+function returnedLine(returned: readonly Returned[]): string {
+    if (returned.length === 0) return '';
+    const list = returned
+        .slice(0, LISTED_REQUESTS)
+        .map(
+            ({ label, requests }) =>
+                `${label}, sent for ${requests.map((r) => `${r.id} "${oneLine(r.text, ASKED_CHARS)}"`).join(' and ')}`
+        );
+    return (
+        `Came back: ${list.join('; ')}. Check it before you tell the operator: hold the result against these words, wish by wish, ` +
+        'and look at it yourself (picture, program, file, test), not only at the report. Something is missing: send the agent back with it. ' +
+        'All there: done:["r3: outcome, what you looked at"]. Not finished: add:["r3: what is still to do, agent <name>"].'
+    );
+}
+
+function aloneLine(alone: readonly SessionRequest[]): string {
+    return (
+        `Agents are at work, but nobody is on: ${requestList(alone)}. For each one: start an agent, or give it to one that fits; ` +
+        'the id at the start of its description ("r3: …"), or add:["r3: agent <name> does …"], tells who has it. ' +
+        'Delivered or replaced: close it. Has to wait: add:["r3: after what"], and tell the operator so. This is asked once per request.'
     );
 }
 
@@ -426,7 +462,10 @@ export async function promptContext(
         const late = / min\)(;|$)/.test(agents)
             ? ' One that takes longer than its step should: find what holds it and say so before the operator asks.'
             : '';
-        lines.push(`Agents running: ${agents}.${late}`);
+        const { alone } = await agentWork(view);
+        const free = alone.filter((r) => r.key !== key).map((r) => r.id);
+        const nobody = free.length > 0 ? ` Nobody is on ${free.slice(0, 12).join(', ')}.` : '';
+        lines.push(`Agents running: ${agents}.${late}${nobody}`);
     }
     return lines.join('\n');
 }

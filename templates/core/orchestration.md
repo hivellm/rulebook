@@ -182,6 +182,13 @@ When you delegate:
   general-purpose: its fixed context is about half (~20k vs ~38k tokens).
 - Ask for a short structured report: outcome, files changed, checks run, open
   risks. No prose dump.
+- An agent that works on requests of the operator gets their words, all of them, and
+  their ids at the start of its description (`r3: new layout`). The journal then knows
+  who has what: it names requests nobody is on, and gives the words back when the
+  agent returns.
+- **A report is not a result.** Hold what came back against the operator's words, wish by
+  wish, and look at it (picture, running program, test) before saying it is done. What
+  is missing goes back to the agent in the same turn.
 <!-- orchestration:judgment -->
 - Read the report rather than re-reading the files it covers. If it is unclear,
   ask the agent (`SendMessage`) before re-doing its work.

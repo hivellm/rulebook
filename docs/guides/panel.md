@@ -5,8 +5,9 @@ A panel beside the chat that shows, for the session you are in:
 - **Waiting for you:** the questions only you can answer.
 - **Agents:** each one at work, what it is doing now, for how long, and whether it
   has done nothing for ten minutes.
-- **To do:** what you asked for and is not done. Your own requests come first, in your
-  own words until the agent gives them a short title.
+- **Under way:** the requests an agent is on, with its name.
+- **To do:** what you asked for and nobody is on yet. Your own requests come first, in
+  your own words until the agent gives them a short title.
 - **Done last,** and how many of all requests are done.
 
 It needs no list kept by hand: agents come from Claude Code, the rest from the

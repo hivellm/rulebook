@@ -949,6 +949,53 @@ describe('the way the operator works', () => {
         expect(await stop(A)).toMatch(/nobody: .*r2 "the engine is there"/);
     });
 
+    it('gives the words of the operator back when an agent returns, and names what nobody is on', async () => {
+        const transcript_path = `${ROOT}/t/a.jsonl`;
+        const send = async (id: string, card: object) => {
+            files.set(`${ROOT}/t/a/subagents/agent-${id}.meta.json`, JSON.stringify(card));
+            await fire('SubagentStart', A, { agent_id: id, agent_type: 'producer' });
+        };
+        const at = (id: string) => ({ id, agent_type: 'producer' });
+        await fire('SessionStart', A, { source: 'startup', transcript_path });
+        const asked = 'move the messages to a bar in the footer, and list what is still to do';
+        await prompt(A, asked);
+        await checkpoint(ROOT, {
+            session: A,
+            add: ['paint the saddle', 'comb the mane'],
+        });
+        await send('ag1', { name: 'layout', description: 'r1: new layout' });
+        await send('ag2', { name: 'horse-mane', description: 'the mane' });
+        await checkpoint(ROOT, { session: A, add: ['r3: horse-mane combs it'] });
+        // Just asked for: it may still get its agent.
+        expect(await stop(A, 'both at work', [at('ag1'), at('ag2')])).toBeNull();
+
+        vi.useFakeTimers({ now: Date.now() + 10 * 60_000, toFake: ['Date'] });
+        expect(await prompt(A, 'open the catalogue')).toContain('Nobody is on r2.');
+        const held = (await stop(A, 'opened', [at('ag1'), at('ag2')]))!;
+        expect(held).toMatch(/nobody is on: r2 "paint the saddle"\. For/);
+        expect(await stop(A, 'it comes next', [at('ag1'), at('ag2')])).toBeNull(); // asked once
+
+        await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message: 'All done.' });
+        const note = '<task-notification><task-id>ag1</task-id></task-notification>';
+        expect(await prompt(A, note)).toMatch(
+            /Came back: producer "layout".*sent for r1 "move the/
+        );
+        const back = (await stop(A, 'The layout is ready.', [at('ag2')]))!;
+        expect(back).toContain(`sent for r1 "${asked}"`);
+        expect(back).toContain('look at it yourself');
+
+        // Something was said about it after the agent came back: it was looked at.
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'producer' });
+        await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message: 'Footer too.' });
+        vi.useFakeTimers({ now: Date.now() + 1000, toFake: ['Date'] });
+        await checkpoint(ROOT, { session: A, add: ['r1: bar seen, the list is missing'] });
+        // Seen, but what is missing has nobody.
+        const missing = (await stop(A, 'The list is missing.', [at('ag2')]))!;
+        expect(missing).toMatch(/nobody is on: r1 "bar seen, the list is missing"/);
+        expect(missing).not.toContain('Came back');
+        vi.useRealTimers();
+    });
+
     it('holds a turn once for each open request that waits for nobody', async () => {
         await prompt(A, 'port the parser');
         await checkpoint(ROOT, {

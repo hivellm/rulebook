@@ -98,6 +98,8 @@ export interface SessionRequest {
     from?: string;
     /** Where it stands in the agent's words; `text` keeps the operator's. */
     now?: string;
+    /** When something was last said about it. */
+    newsAt?: string;
     /** What the operator still has to answer, or `session <name>: what it owes`. */
     waiting?: string;
     /** The operator corrected or accepted something here, and it is not written down yet. */
@@ -122,6 +124,8 @@ export interface SessionAgent {
      */
     status: 'running' | 'stopped' | 'lost';
     result?: string;
+    /** When it last ended a turn. */
+    doneAt?: string;
 }
 
 export interface SessionView {
@@ -138,6 +142,9 @@ export interface SessionView {
     program?: boolean;
     /** `SessionEnd` reason; absent while the session goes on, or after a crash. */
     ended?: string;
+    /** Ends of the last turn and of the one before it, holds not counted. */
+    turnAt?: string;
+    previousTurnAt?: string;
     /** How many prompts the hooks recorded, as opposed to requests the agent added. */
     prompts: number;
     /** The last of them. `auto` cannot tell it: the end of a turn clears that. */
@@ -354,6 +361,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 const request = view.requests.find((r) => r.id === event.id);
                 if (!request) break;
                 request.now = event.text;
+                request.newsAt = event.t;
                 if (waitsForSession(request)) request.waiting = undefined; // the news it waited for
                 request.auto = false; // registered as work: the end of a turn does not close it
                 break;
@@ -378,6 +386,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 const request = view.requests.find((r) => r.id === event.id);
                 if (!request) break;
                 request.waiting = event.needs;
+                request.newsAt = event.t;
                 request.auto = false; // the end of the turn that asks does not answer it
                 break;
             }
@@ -440,11 +449,16 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 if (agent) {
                     agent.status = 'stopped';
                     agent.result = event.result;
+                    agent.doneAt = event.t;
                 }
                 break;
             }
             case 'turn': {
                 if (!nudged && unrecorded(view).length > 0) view.nudgeDue = true;
+                if (!event.held) {
+                    view.previousTurnAt = view.turnAt;
+                    view.turnAt = event.t;
+                }
                 // After a hold the agent only adds a line: what it told the operator came before.
                 view.lastTurn =
                     event.held && view.lastTurn && event.text
@@ -734,25 +748,92 @@ export async function agentLabel(
     view: Pick<SessionView, 'transcript'>,
     agent: Pick<SessionAgent, 'id' | 'type'>
 ): Promise<string> {
-    if (!view.transcript) return agent.type;
+    const { name, description } = await agentCard(view, agent);
+    // The name is the address to write to the agent.
+    const who = name ? `${agent.type} "${name}"` : agent.type;
+    return description ? `${who}: ${oneLine(description, 100)}` : who;
+}
+
+interface AgentCard {
+    name?: string;
+    description?: string;
+}
+
+async function agentCard(
+    view: Pick<SessionView, 'transcript'>,
+    agent: Pick<SessionAgent, 'id'>
+): Promise<AgentCard> {
+    if (!view.transcript) return {};
     const meta = path.join(
         view.transcript.replace(/\.jsonl$/, ''),
         'subagents',
         `agent-${agent.id}.meta.json`
     );
     try {
-        const { name, description } = JSON.parse(await fs.readFile(meta, 'utf-8')) as {
-            name?: unknown;
-            description?: unknown;
-        };
-        // The name is the address to write to the agent.
-        const who = typeof name === 'string' && name ? `${agent.type} "${name}"` : agent.type;
-        return typeof description === 'string' && description
-            ? `${who}: ${oneLine(description, 100)}`
-            : who;
+        const card = JSON.parse(await fs.readFile(meta, 'utf-8')) as Record<string, unknown>;
+        const text = (v: unknown): string | undefined =>
+            typeof v === 'string' && v ? v : undefined;
+        return { name: text(card.name), description: text(card.description) };
     } catch {
-        return agent.type;
+        return {};
     }
+}
+
+/**
+ * Whether this agent was sent for the request: the description names it ("r3: paint the
+ * cover"), or the news on the request names the agent.
+ */
+function isOn(request: SessionRequest, card: AgentCard): boolean {
+    if (new RegExp(`\\b${request.id}\\b`).test(card.description ?? '')) return true;
+    if (!card.name || !request.now) return false;
+    const name = card.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // A plain word ("cover") is a name only after "agent".
+    const before = card.name.includes('-') ? '(?:^|[^\\w-])' : '\\bagente? ';
+    return new RegExp(`${before}${name}(?![\\w-])`, 'i').test(request.now);
+}
+
+export interface Returned {
+    label: string;
+    requests: SessionRequest[];
+}
+
+/** A request may take this long to get its agent. */
+const TO_ASSIGN_MS = 5 * 60_000;
+
+/**
+ * Who has which open request: agents that came back since the last turn with nothing said
+ * about what they were sent for, and requests that nobody is on while agents are at work.
+ */
+export async function agentWork(
+    view: SessionView,
+    only?: readonly string[]
+): Promise<{ returned: Returned[]; alone: SessionRequest[] }> {
+    const open = openRequests(view).filter((r) => !r.waiting);
+    if (open.length === 0) return { returned: [], alone: [] };
+    const cardsOf = (agents: SessionAgent[]) =>
+        Promise.all(agents.map(async (agent) => ({ agent, card: await agentCard(view, agent) })));
+    const working = view.agents.filter((a) => a.status === 'running' && !only?.includes(a.id));
+    const running = await cardsOf(working);
+    const free = open.filter((r) => !running.some(({ card }) => isOn(r, card)));
+    const back = view.agents.filter((a) =>
+        only
+            ? only.includes(a.id)
+            : a.status === 'stopped' && (a.doneAt ?? '') >= (view.previousTurnAt ?? '')
+    );
+    const returned: Returned[] = [];
+    for (const { agent, card } of await cardsOf(back)) {
+        const requests = free.filter(
+            (r) => isOn(r, card) && (r.newsAt ?? '') < (agent.doneAt ?? '~')
+        );
+        if (requests.length > 0) returned.push({ label: await agentLabel(view, agent), requests });
+    }
+    const alone = free.filter(
+        (r) =>
+            working.length > 0 &&
+            Date.now() - Date.parse(r.at) >= TO_ASSIGN_MS &&
+            !returned.some((b) => b.requests.includes(r))
+    );
+    return { returned, alone };
 }
 
 const DONE_ENTRY = /^([rk]\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;

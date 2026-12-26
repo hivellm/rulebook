@@ -62,6 +62,19 @@ Work can also wait for another session: `wait:["r3: session render: builds the e
 The turn may end, you are not asked anything, and the news (`add:["r3: it is built"]`)
 makes it open work again.
 
+### Who is on what
+
+An agent whose description starts with the id of a request (`r3: new layout`), or that
+is named in its news (`add:["r3: agent layout does it"]`), has that request. While agents
+are at work, the main session cannot end its turn with
+
+- an agent that came back and nothing said about its request since: it gets your words
+  again, to hold the result against them and look at it;
+- a request older than five minutes that nobody is on: it is given to an agent, closed,
+  or you are told what it waits for. Asked once per request.
+
+`sessions.keepGoing: false` in rulebook.json turns this off.
+
 ### What stays valid
 
 `summary` says where the work stands and is replaced by the next one. `keep` is

@@ -14,6 +14,8 @@ export interface TodoItem {
   /** The operator's own words, as opposed to a step the agent registered. */
   readonly typed: boolean
   readonly title?: string
+  /** Where it stands, in the agent's words. */
+  readonly now?: string
   readonly waiting?: string
 }
 
@@ -21,6 +23,9 @@ export type AgentState = 'failed' | 'working' | 'waiting' | 'finished'
 
 export interface AgentRow {
   readonly id: string
+  readonly name: string
+  /** As it was started; it may name the request, "r3: …". */
+  readonly task: string
   readonly title: string
   readonly line: string
   readonly state: AgentState

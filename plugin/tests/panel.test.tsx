@@ -19,7 +19,7 @@ const agent = (id: string, name: string, status: string) => ({
   name,
   status,
   taskStatus: status === 'waiting' ? 'completed' : status,
-  description: `task of ${name}`,
+  description: name === 'build' ? 'r42: task of build' : `task of ${name}`,
   type: 'implementer',
   kind: 'local_agent',
   label: name,
@@ -36,6 +36,8 @@ const TODO = {
   open: [
     { id: 'r40', text: 'publish', typed: true, waiting: 'May I publish?' },
     { id: 'r41', text: 'move the message to the footer', typed: true, title: 'Footer bar' },
+    { id: 'r42', text: 'paint the cover', typed: true },
+    { id: 'r43', text: 'port the grammar', typed: true, now: 'agent parser does it' },
     ...Array.from({ length: 20 }, (_, i) => request(i + 1)),
   ],
   done: [{ id: 'r39', text: 'new cover' }],
@@ -74,7 +76,11 @@ for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     expect(await has(/reading the grammar/)).toBe(true)
     expect(await has(/✓ task of docs/)).toBe(true)
     expect(await has(/✓ new cover/)).toBe(true)
-    expect(await has(/To do \(21\)/)).toBe(true)
+    expect(await has(/Under way \(2\)/)).toBe(true)
+    expect(await has(/◐ paint the cover · build/)).toBe(true)
+    expect(await has(/◐ port the grammar · parser/)).toBe(true)
+    expect(await has(/^○ paint the cover/)).toBe(false)
+    expect(await has(/To do, nobody on it yet \(21\)/)).toBe(true)
     // By title where there is one; the operator's own requests first.
     expect(await has(/○ Footer bar/)).toBe(true)
     expect(await has(/○ request number 20/)).toBe(true)

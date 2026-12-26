@@ -33,6 +33,15 @@ const cut = (text: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
+/** The same rule as `isOn` in Rulebook's journal.ts. */
+function isOn(item: TodoItem, agent: AgentRow): boolean {
+  if (new RegExp(`\\b${item.id}\\b`).test(agent.task)) return true
+  if (agent.name === '' || item.now === undefined) return false
+  const name = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const before = agent.name.includes('-') ? '(?:^|[^\\w-])' : '\\bagente? '
+  return new RegExp(`${before}${name}(?![\\w-])`, 'i').test(item.now)
+}
+
 const nameOf = (item: TodoItem): string => cut(item.title ?? item.text, 110)
 
 const lastCall = new Map<string, number>()
@@ -60,7 +69,9 @@ async function load($: EngineInterface): Promise<void> {
       const line = todo?.agents[a.name ?? '']
       return {
         id: a.id,
-        title: cut(a.description, 80),
+        name: a.name ?? '',
+        task: a.description,
+        title: cut(a.description.replace(/^r\d+(, ?r\d+)*: */, ''), 80),
         line: line ?? '',
         state: stateOf(a),
         minutes: minutes(a.startTime),
@@ -117,10 +128,15 @@ export const register: Register = on => {
     const open = todo?.open ?? []
     const waiting = open.filter(r => r.waiting !== undefined)
     // What the operator asked for comes before the steps the agent noted for itself.
-    const free = open.filter(r => r.waiting === undefined)
+    const live = agents.filter(a => a.state !== 'finished')
+    const rest = open.filter(r => r.waiting === undefined)
+    const owned = rest.flatMap(r => {
+      const its = live.filter(a => a.state !== 'failed' && isOn(r, a))
+      return its.length > 0 ? [{ item: r, who: its.map(a => a.name || a.title).join(', ') }] : []
+    })
+    const free = rest.filter(r => !owned.some(o => o.item === r))
     const queue = [...free.filter(r => r.typed), ...free.filter(r => !r.typed)]
     const listed = whole ? queue : queue.slice(0, QUEUE_SHOWN)
-    const live = agents.filter(a => a.state !== 'finished')
     const finished = agents.filter(a => a.state === 'finished')
     const closed = todo?.closed ?? 0
     const total = closed + open.length
@@ -162,6 +178,19 @@ export const register: Register = on => {
             </Box>
           ))}
         </Box>
+
+        {owned.length > 0 && (
+          <Box flexDirection="column">
+            <Text bold>
+              {words.underWay} ({owned.length})
+            </Text>
+            {owned.map(({ item, who }) => (
+              <Text>
+                ◐ {nameOf(item)} <Text dimColor>· {who}</Text>
+              </Text>
+            ))}
+          </Box>
+        )}
 
         {queue.length > 0 && (
           <Box flexDirection="column">
