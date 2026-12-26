@@ -82,7 +82,9 @@ A project with its own folder of lessons goes on writing there. Name the places 
   when they are there.
 - `update`: named to the agent as the places a lesson may have to change.
 - `words`: other words for a technique, in the language you type. A name that is no
-  technique is a subject: `skin` gathers the lessons with "skin" in their title.
+  technique is a subject: `skin` gathers the lessons with "skin" in their title. Leave out words that also
+  mean something common: `pelos` (hairs) is "by the" in Portuguese, and brought the
+  hair lessons to a prompt about something else.
 - `remind`: `false` turns the reminders and the hold off.
 
 What depends on the agent: judging what a correction teaches, reading the brief when the
