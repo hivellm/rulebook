@@ -25,6 +25,8 @@ headings are left out.
 When a prompt reads as a standing rule ("always", "never", "from now on"), the agent is
 asked to write it where it holds: here or in the project.
 
+A session that is already open gets the file again with your next prompt after it changed.
+
 ## Going on without being told
 
 When a turn ends, nothing runs in the background, and a request of yours is still open

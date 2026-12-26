@@ -7,8 +7,10 @@ import { z } from 'zod';
  * module boundary: everything under ROOT lives in memory, so no test writes a
  * directory anywhere.
  */
-const { files, ROOT } = vi.hoisted(() => ({
+const { files, changed, ROOT } = vi.hoisted(() => ({
     files: new Map<string, string>(),
+    /** When a file was changed; now, unless a test says otherwise. */
+    changed: new Map<string, number>(),
     ROOT: '/journal-test-project',
 }));
 
@@ -36,7 +38,10 @@ vi.mock('fs', async (importOriginal) => {
             files.set(key(to)!, files.get(key(from)!)!);
             files.delete(key(from)!);
         },
-        stat: async () => ({ mtimeMs: Date.now() }),
+        stat: async (p: unknown) => {
+            if (!files.has(key(p)!)) throw missing(String(p));
+            return { mtimeMs: changed.get(key(p)!) ?? Date.now() };
+        },
         writeFile: async (p: unknown, text: string) => {
             files.set(key(p)!, text);
         },
@@ -744,6 +749,25 @@ describe('checkpoint', () => {
 });
 
 describe('the way the operator works', () => {
+    it('gives an open session the file again once it changed', async () => {
+        const file = `${ROOT}/home/.claude/operator.md`;
+        const t0 = Date.now();
+        vi.useFakeTimers({ now: t0, toFake: ['Date'] });
+        files.set(file, '- commit on main');
+        changed.set(file, t0 - 1000);
+        await fire('SessionStart', A, { source: 'startup' });
+        vi.setSystemTime(t0 + 60_000);
+        expect(await prompt(A, 'paint the horse')).toBeNull();
+        files.set(file, '- show what is finished');
+        changed.set(file, t0 + 70_000);
+        vi.setSystemTime(t0 + 80_000);
+        const text = await prompt(A, 'and the saddle');
+        expect(text).toMatch(/^Changed since this session read it\. .*\n- show what is finished/);
+        vi.setSystemTime(t0 + 90_000);
+        expect(await prompt(A, 'and the mane')).not.toContain('Changed since');
+        vi.useRealTimers();
+    });
+
     const home = `${ROOT}/home`;
 
     it('is one file for every project, given at the start of each session', async () => {

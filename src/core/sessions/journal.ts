@@ -52,6 +52,8 @@ export type JournalEvent =
     /** Something that stays true: a rule of the operator, a decision, whose files are whose. */
     | { e: 'keep'; text: string }
     /** Techniques whose lessons were put in front of the agent: once per context. */
+    /** The operator's file changed while the session was open, and was given again. */
+    | { e: 'operator' }
     | { e: 'brief'; names: string[] }
     | { e: 'agent'; id: string; type: string }
     | { e: 'agent-done'; id: string; result: string }
@@ -122,6 +124,8 @@ export interface SessionView {
     agents: SessionAgent[];
     notes: Array<{ at: string; text: string }>;
     kept: KeptFact[];
+    /** When it last got the operator's file. */
+    operatorAt: string;
     /** Techniques briefed since the last start or compaction. */
     briefed: string[];
     /** Prompts of the operator since the agent last wrote down what it learned. */
@@ -237,6 +241,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         agents: [],
         notes: [],
         kept: [],
+        operatorAt: events[0].t,
         briefed: [],
         promptsSinceLearned: 0,
         compactionsSinceLearned: 0,
@@ -263,6 +268,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         switch (event.e) {
             case 'start':
                 view.source = event.source;
+                view.operatorAt = event.t;
                 view.pid = event.pid;
                 view.transcript = event.transcript ?? view.transcript;
                 view.copyOf = event.copyOf ?? view.copyOf;
@@ -348,6 +354,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     text: event.text,
                     open: true,
                 });
+                break;
+            case 'operator':
+                view.operatorAt = event.t;
                 break;
             case 'brief':
                 view.briefed.push(...event.names);

@@ -29,6 +29,15 @@ export async function readOperator(home?: string): Promise<string | null> {
         : text;
 }
 
+/** Changed after `at`: an open session does not know the rule that was added today. */
+export async function operatorChanged(at: string, home?: string): Promise<boolean> {
+    try {
+        return (await fs.stat(operatorPath(home))).mtimeMs > Date.parse(at);
+    } catch {
+        return false;
+    }
+}
+
 export async function operatorContext(home?: string): Promise<string | null> {
     const rules = await readOperator(home);
     return (

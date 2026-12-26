@@ -41,6 +41,7 @@ describe('learningSignal', () => {
         ['fala em pt-br, isso e uma diretiva', 'rule'],
         ['bota isso como uma regra pros proximos ser assim', 'rule'],
         ['never push without asking', 'rule'],
+        ['uma coisa q vc tem q comecar a fazer e ser critico', 'rule'],
         ['o relatorio nunca foi enviado', null],
         ['parece q as tasks nunca acaba', null],
         ['it never worked', null],

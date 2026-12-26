@@ -26,7 +26,7 @@ import {
     type SessionRequest,
     type SessionView,
 } from './journal.js';
-import { operatorContext } from './operator.js';
+import { operatorChanged, operatorContext } from './operator.js';
 import { promptTechniques, techniqueLine } from '../tasks/techniques.js';
 import {
     dueLine,
@@ -177,8 +177,12 @@ export async function sessionHook(
             if (technique) await appendEvents(root, id, [{ e: 'brief', names: technique.names }]);
             const current = view?.requests.find((r) => r.key === request.key);
             const learn = signal && current && signalLine(current.id, signal, learning);
+            const changed = view && (await operatorChanged(view.operatorAt, ctx.home));
+            const operator = changed ? await operatorContext(ctx.home) : null;
+            if (operator) await appendEvents(root, id, [{ e: 'operator' }]);
             const parts = [
                 taken,
+                operator && `Changed since this session read it. ${operator}`,
                 text,
                 technique?.text,
                 learn,
