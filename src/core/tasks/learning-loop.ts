@@ -42,6 +42,9 @@ const CORRECTION = new RegExp(
             '(mais|menos) \\w+ (ne|neh|po|poh|porra)',
             '(poderia|podia|deveria) (ta|estar|ter)',
             'parad[oa]s? (pq|porque|por que)',
+            // "isso n ta nem perto do outro", "ta muito mal formatada", "vc n ta atualizando de fato"
+            'nem perto d\\w+|muito melhor (q|que) (isso|esse|essa)|mal (feit|formatad|organizad|posicionad|acabad)[oa]s?',
+            `(vc|voce) ${NOT} (ta|esta) \\w+ndo`,
             'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
             'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',
             '(uma?|q|que) (\\w+ )?(merda|lixo|bosta|porcaria)',

@@ -137,3 +137,10 @@ in `.rulebook/rulebook.json`, then `rulebook update` removes the hooks.
 - A session that was already open when the hooks were installed has no record of
   earlier requests. Its next prompt tells the agent to register them.
 - The journal does not travel between machines.
+### The same conversation under a new id
+
+Reopening a conversation in another account, or forking it, gives it a new session id.
+The hook reads in the transcript which session it was copied from. Once that window is
+closed, its open requests, kept facts and unwritten lessons move to the copy, without
+`resume`. When you went on in the old window, both keep their own work.
+

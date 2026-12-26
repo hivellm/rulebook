@@ -3,6 +3,7 @@ import {
     adoptPrefixJournal,
     agentLabel,
     appendEvents,
+    copiedFrom,
     currentText,
     isUnfinished,
     learningDue,
@@ -17,6 +18,7 @@ import {
     requestEvent,
     shortId,
     storedText,
+    takeOver,
     unrecorded,
     workUnrecorded,
     type JournalEvent,
@@ -61,6 +63,7 @@ const LISTED_REQUESTS = 5;
 const LISTED_OLDEST = 2;
 const LISTED_SESSIONS = 3;
 const WORK_ASKED_EVERY = 8;
+const LONG_RUN_MINUTES = 30;
 const REQUEST_CHARS = 120;
 /**
  * Kept facts are rules: they come back whole. Only when all of them together
@@ -129,7 +132,12 @@ export async function sessionHook(
         case 'SessionStart': {
             // The compaction of a subagent: the work of the session is not its own.
             if (str(input.agent_id)) return null;
-            await appendEvents(root, id, [start(str(input.source) || 'startup')]);
+            const isNew = (await readSession(root, id)) === null;
+            const copyOf = isNew ? await copiedFrom(str(input.transcript_path)) : null;
+            await appendEvents(root, id, [
+                { ...start(str(input.source) || 'startup'), ...(copyOf ? { copyOf } : {}) },
+            ]);
+            const taken = await takeOverLine(root, id);
             const view = await readSession(root, id);
             if (!view) return null;
             const others = (await listSessions(root)).filter((s) => s.view.id !== view.id);
@@ -142,7 +150,7 @@ export async function sessionHook(
                       await import('../tasks/consolidation.js')
                   ).consolidationLine(root, learning)
                 : null;
-            const parts = [session, operator, techniques, due(view), gather];
+            const parts = [session, taken, operator, techniques, due(view), gather];
             return context('SessionStart', parts.filter(Boolean).join('\n'));
         }
         case 'UserPromptSubmit': {
@@ -157,6 +165,7 @@ export async function sessionHook(
                 await appendEvents(root, id, [{ e: 'nudge' }]);
                 return context('UserPromptSubmit', text);
             }
+            const taken = await takeOverLine(root, id);
             const signal = remind ? learningSignal(prompt) : null;
             const request = requestEvent(prompt, { auto: true, ...(signal ? { signal } : {}) });
             await record(request);
@@ -168,9 +177,13 @@ export async function sessionHook(
             if (technique) await appendEvents(root, id, [{ e: 'brief', names: technique.names }]);
             const current = view?.requests.find((r) => r.key === request.key);
             const learn = signal && current && signalLine(current.id, signal, learning);
-            const parts = [text, technique?.text, learn, view && due(view, request.key)].filter(
-                Boolean
-            );
+            const parts = [
+                taken,
+                text,
+                technique?.text,
+                learn,
+                view && due(view, request.key),
+            ].filter(Boolean);
             return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
         }
         case 'SubagentStart':
@@ -322,8 +335,16 @@ function finishedList(view: SessionView): string {
         .join('; ');
 }
 
+const minutesSince = (at: string): number => Math.floor((Date.now() - Date.parse(at)) / 60_000);
+
 async function agentList(view: SessionView): Promise<string> {
-    const labels = await Promise.all(openAgents(view).map((a) => agentLabel(view, a)));
+    const labels = await Promise.all(
+        openAgents(view).map(async (a) => {
+            const label = await agentLabel(view, a);
+            const long = a.status === 'running' && minutesSince(a.at) >= LONG_RUN_MINUTES;
+            return long ? `${label} (${minutesSince(a.at)} min)` : label;
+        })
+    );
     return labels.join('; ');
 }
 
@@ -362,7 +383,13 @@ export async function promptContext(
             `${requestList(waiting)}. If this prompt answers one, go on with it; if not, remind them in one line.`
         );
     }
-    if (running) lines.push(`Agents running: ${await agentList(view)}.`);
+    if (running) {
+        const agents = await agentList(view);
+        const late = / min\)(;|$)/.test(agents)
+            ? ' One that takes longer than its step should: find what holds it and say so before the operator asks.'
+            : '';
+        lines.push(`Agents running: ${agents}.${late}`);
+    }
     return lines.join('\n');
 }
 
@@ -399,7 +426,10 @@ export async function startContext(
         lines.push(`Texts ending in … are cut; whole: \`rulebook session show ${session}\`.`);
     }
 
-    const unfinished = others.filter((s) => isUnfinished(s.view, s.state));
+    // The window this conversation was copied from: its work comes here when it closes.
+    const unfinished = others.filter(
+        (s) => s.view.id !== view.copyOf && isUnfinished(s.view, s.state)
+    );
     if (unfinished.length > 0) {
         lines.push('Unfinished work in other sessions:');
         for (const s of unfinished.slice(0, LISTED_SESSIONS)) lines.push(await otherLine(s));
@@ -412,6 +442,16 @@ export async function startContext(
         );
     }
     return lines.join('\n');
+}
+
+async function takeOverLine(root: string, id: string): Promise<string | null> {
+    const view = await readSession(root, id);
+    const from = view && (await takeOver(root, view));
+    return (
+        from &&
+        `This conversation went on from session "${shortId(from.id)}": its open requests and kept facts are in this session now, ` +
+            `under new numbers: \`rulebook session show ${shortId(id)}\`.`
+    );
 }
 
 async function otherLine({ view, state }: ListedSession): Promise<string> {

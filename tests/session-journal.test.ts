@@ -44,6 +44,11 @@ vi.mock('fs', async (importOriginal) => {
             write: async (text: string) => {
                 files.set(key(p)!, (files.get(key(p)!) ?? '') + text);
             },
+            read: async (buffer: Buffer) => {
+                const text = files.get(key(p)!);
+                if (text === undefined) throw missing(String(p));
+                return { buffer, bytesRead: buffer.write(text) };
+            },
             sync: async () => undefined,
             close: async () => undefined,
         }),
@@ -214,6 +219,17 @@ describe('requests', () => {
         expect(view.agents[0]).toMatchObject({ status: 'stopped', result: '3 files done' });
         expect(openRequests(view)).toEqual([]);
         expect(view.requests).toHaveLength(1); // the notification is not a request
+    });
+
+    it('says how long an agent runs once it is long', async () => {
+        await prompt(A, 'paint the horse');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'producer' });
+        expect(await prompt(A, 'and?')).toMatch(/Agents running: producer\.$/);
+        vi.useFakeTimers({ now: Date.now() + 73 * 60_000, toFake: ['Date'] });
+        expect(await prompt(A, 'and now?')).toMatch(
+            /producer \(73 min\)\. .*before the operator asks/
+        );
+        vi.useRealTimers();
     });
 
     it('names running agents on the next prompt', async () => {
@@ -470,6 +486,49 @@ describe('checkpoint', () => {
             named += await prompt(A, `next ${i}`);
         }
         for (const one of add) expect(named).toContain(`"${one}"`);
+    });
+
+    describe('a conversation reopened under a new id', () => {
+        const transcript = `${ROOT}/copy.jsonl`;
+        const reopen = () =>
+            fire('SessionStart', B, { source: 'resume', transcript_path: transcript });
+        beforeEach(async () => {
+            files.set(
+                transcript,
+                `{"type":"user","forkedFrom":{"sessionId":"${A}","messageUuid":"m"}}\n`
+            );
+            await fire('SessionStart', A, { source: 'startup' });
+            await prompt(A, 'paint the horse');
+            await checkpoint(ROOT, { session: A, add: ['show the manual'], keep: ['50 credits'] });
+        });
+
+        it('takes the open work of the old window along', async () => {
+            await fire('SessionEnd', A, { reason: 'other' });
+            const text = (await reopen())!;
+            expect(text).toMatch(/went on from session "aaaaaaaa"/);
+            expect(text).toMatch(/Still valid:\n- k1 50 credits/);
+            expect(await openTexts(B)).toContain('show the manual');
+            expect(await openTexts(A)).toEqual([]);
+        });
+
+        it('waits while the old window is open, and takes it at the next prompt', async () => {
+            const text = (await reopen())!;
+            expect(text).not.toMatch(/Unfinished work|went on/);
+            expect(await openTexts(B)).toEqual([]);
+            await fire('SessionEnd', A, { reason: 'other' });
+            expect(await prompt(B, 'go on')).toMatch(/went on from session "aaaaaaaa"/);
+            expect(await openTexts(B)).toContain('show the manual');
+            expect(await prompt(B, 'next')).not.toContain('went on from');
+        });
+
+        it('leaves the work where the operator went on in the old window', async () => {
+            await reopen();
+            vi.useFakeTimers({ now: Date.now() + 10 * 60_000, toFake: ['Date'] });
+            await prompt(A, 'the horse again');
+            await fire('SessionEnd', A, { reason: 'other' });
+            expect((await prompt(B, 'something else')) ?? '').not.toMatch(/went on from/);
+            vi.useRealTimers();
+        });
     });
 
     it('gives a subagent that compacts nothing of the session, and records no start', async () => {

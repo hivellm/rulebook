@@ -29,7 +29,7 @@ const TEXT_MAX = 4000;
 const SHORT_ID = 8;
 
 export type JournalEvent =
-    | { e: 'start'; source: string; pid?: number; transcript?: string }
+    | { e: 'start'; source: string; pid?: number; transcript?: string; copyOf?: string }
     /** `auto`: a typed prompt, closed by the end of its turn when it was the only one pending. */
     | {
           e: 'request';
@@ -112,6 +112,8 @@ export interface SessionView {
     source?: string;
     pid?: number;
     transcript?: string;
+    /** The session whose conversation this one is a copy of (reopened in another account, or forked). */
+    copyOf?: string;
     /** `SessionEnd` reason; absent while the session goes on, or after a crash. */
     ended?: string;
     /** How many prompts the hooks recorded, as opposed to requests the agent added. */
@@ -263,6 +265,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 view.source = event.source;
                 view.pid = event.pid;
                 view.transcript = event.transcript ?? view.transcript;
+                view.copyOf = event.copyOf ?? view.copyOf;
                 view.briefed = [];
                 if (event.source === 'compact') {
                     view.compactionsSinceLearned++;
@@ -822,6 +825,50 @@ export async function resumeSession(
     await appendEvents(root, id, events);
     await appendEvents(root, from.id, [{ e: 'moved', to: id }]);
     return { from, state, agents, session: (await readSession(root, id))! };
+}
+
+/** The session a transcript was copied from: Claude Code names it on each copied line. */
+export async function copiedFrom(transcript: string): Promise<string | null> {
+    try {
+        const handle = await fs.open(transcript, 'r');
+        try {
+            const { buffer, bytesRead } = await handle.read(
+                Buffer.alloc(HEAD_BYTES),
+                0,
+                HEAD_BYTES,
+                0
+            );
+            const head = buffer.toString('utf-8', 0, bytesRead);
+            return head.match(/"forkedFrom":\{"sessionId":"([\w-]+)"/)?.[1] ?? null;
+        } finally {
+            await handle.close();
+        }
+    } catch {
+        return null;
+    }
+}
+
+const HEAD_BYTES = 256 * 1024;
+/** The old window may close only after the copy opened. */
+const HANDED_OVER_MS = 2 * 60_000;
+
+/**
+ * A conversation reopened under a new id (another account) goes on in the copy: what
+ * its old session left open belongs here. Null while the old one is open, or when its
+ * operator went on there: then there are two conversations, each with its own work.
+ */
+export async function takeOver(
+    root: string,
+    view: SessionView,
+    probe: ProcessProbe = systemProbe()
+): Promise<SessionView | null> {
+    const from = view.copyOf ? await readSession(root, view.copyOf) : null;
+    if (!from) return null;
+    const state = sessionState(from, probe);
+    if (state === 'active' || !isUnfinished(from, state)) return null;
+    const lastPrompt = from.requests.filter((r) => r.auto).at(-1)?.at ?? from.startedAt;
+    if (Date.parse(lastPrompt) > Date.parse(view.startedAt) + HANDED_OVER_MS) return null;
+    return (await resumeSession(root, { session: view.id, from: from.id }, probe)).from;
 }
 
 /** Whether this project keeps a journal: it has a `.rulebook/` and did not turn it off. */
