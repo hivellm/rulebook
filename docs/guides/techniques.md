@@ -1,0 +1,63 @@
+# Techniques
+
+Rulebook 8.0.0 and later help a project get better at the work it repeats. A
+**technique** is a kind of work: a release, a data migration, painting a model,
+answering a type of ticket. Each has its lessons, the results you accepted and,
+in time, its own skill.
+
+## What it solves
+
+- The same mistake is corrected again in every session.
+- Lessons are written down and nobody reads them at the right moment.
+- New work starts from scratch instead of from the last good result.
+- A skill is written once and never improves.
+
+## How it works
+
+1. **Before the work** the agent reads the brief of that technique, and only that
+   one: the skill, the results you accepted and the open lessons, each with the
+   check that catches it.
+2. **You correct a result.** The agent fixes it and records the lesson: cause,
+   fix and the check for next time. A fix not yet seen working is marked as not
+   proven.
+3. **It happens again.** The count goes up, and at two the lesson goes into the
+   technique's skill.
+4. **It happens although the skill teaches it.** Rulebook says so: the check has
+   to become a test, a script or a hook.
+5. **You accept a result.** It becomes the reference the next one starts from.
+
+At session start the agent is told which techniques the project has. When your
+prompt names one ("prepare the release"), its checks and references come along
+with the prompt, once per session and again after compaction. Name techniques
+with the words you use when you ask for that work. Both come from the
+[session journal](session-journal.md) hook; without it, the names are in
+`rulebook_session {action:"start"}` and the agent has to ask for the brief.
+
+What depends on the agent: noticing a correction, reading the brief when the
+prompt does not name the technique, and writing a useful check. Rulebook counts, sorts and brings back; it does not judge
+whether a lesson is right.
+
+## Commands
+
+```bash
+rulebook learn brief                       # the techniques of this project
+rulebook learn brief release               # what to read before a release
+rulebook learn capture --technique release \
+  --title "Lockfile left behind" \
+  --content "Bumping package.json alone fails npm ci. Run npm install after it." \
+  --check "npm ci in a clean clone passes" --proven
+rulebook learn capture --technique release --reference \
+  --title "8.0.0" --content "commit db8dd9f: one commit, changelog first"
+rulebook learn promote <id> skill          # into .claude/skills/release/SKILL.md
+rulebook learn retire <id> --reason "npm 12 updates the lockfile itself"
+```
+
+The MCP equivalent is `rulebook_memory {kind:"learning"}` with `add`, `brief`,
+`list`, `show`, `promote` and `retire`.
+
+## Where it lives
+
+`.rulebook/learnings/`, one markdown file and one metadata file per lesson,
+committed with the repository. Learnings from earlier versions keep working;
+capture one again with `--technique` to place it. Retired lessons stay on disk
+and leave every brief.

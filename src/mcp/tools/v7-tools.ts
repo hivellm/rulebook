@@ -394,7 +394,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             description: 'Project memory (knowledge/learnings/decisions) by kind + action',
             inputSchema: {
                 kind: z.enum(['knowledge', 'learning', 'decision']),
-                action: z.enum(['add', 'list', 'show', 'update', 'promote']),
+                action: z.enum(['add', 'list', 'show', 'update', 'promote', 'brief', 'retire']),
                 id: z.string().optional().describe('entry id'),
                 title: z.string().optional(),
                 content: z.string().optional().describe('body'),
@@ -405,6 +405,10 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 whenNotToUse: z.string().optional(),
                 tags: z.array(z.string()).optional(),
                 relatedTask: z.string().optional(),
+                technique: z.string().optional().describe('kind of work; brief: read before it'),
+                check: z.string().optional().describe('how to catch it next time'),
+                proven: z.boolean().optional().describe('fix seen working'),
+                reference: z.boolean().optional().describe('accepted result, to start from'),
                 target: z
                     .enum(['knowledge', 'decision', 'skill'])
                     .optional()
@@ -465,7 +469,8 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     }
                 }
                 if (args.kind === 'learning') {
-                    const { LearnManager } = await import('../../core/tasks/learn-manager.js');
+                    const { LearnManager, nextStep } =
+                        await import('../../core/tasks/learn-manager.js');
                     const lm = new LearnManager(root);
                     switch (args.action) {
                         case 'add': {
@@ -474,8 +479,33 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                             const learning = await lm.capture(args.title, args.content, {
                                 tags: args.tags,
                                 relatedTask: args.relatedTask,
+                                technique: args.technique,
+                                check: args.check,
+                                proven: args.proven,
+                                reference: args.reference,
                             });
-                            return ok({ learning });
+                            const next = nextStep(learning);
+                            return ok({ learning, ...(next ? { next } : {}) });
+                        }
+                        case 'brief': {
+                            const techniques = await lm.techniques();
+                            if (!args.technique) return ok({ techniques });
+                            const brief = await lm.brief(args.technique);
+                            // Unknown is an answer: the names stop a synonym from starting.
+                            return ok(
+                                brief ? { ...brief } : { unknown: args.technique, techniques }
+                            );
+                        }
+                        case 'show': {
+                            if (!args.id) return fail('show requires id');
+                            const r = await lm.show(args.id);
+                            return r ? ok({ learning: r.learning }) : fail('not found');
+                        }
+                        case 'retire': {
+                            if (!args.id || !args.content)
+                                return fail('retire requires id and content (the reason)');
+                            const learning = await lm.retire(args.id, args.content);
+                            return learning ? ok({ learning }) : fail('not found');
                         }
                         case 'list': {
                             const learnings = await lm.list(args.limit);
@@ -608,7 +638,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 transcript: r.from.transcript,
             },
             hint:
-                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it).' +
+                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it). Requests keep their first wording; the latest checkpoint is newer.' +
                 (r.state === 'active'
                     ? ' That session still runs in another window: the operator must not use it for this work any more.'
                     : ''),
@@ -730,10 +760,12 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     // are requests the operator keeps making — surface them so
                     // the procedure becomes a skill instead of being re-derived.
                     let skillCandidates: unknown[] = [];
+                    let techniques: unknown[] = [];
                     try {
                         const { LearnManager } = await import('../../core/tasks/learn-manager.js');
                         const lm = new LearnManager(root);
-                        learnings = await lm.list(5);
+                        learnings = (await lm.list()).filter((l) => !l.retired).slice(0, 5);
+                        techniques = await lm.techniques();
                         skillCandidates = (await lm.skillCandidates()).map((c) => ({
                             id: c.id,
                             title: c.title,
@@ -771,6 +803,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                         tasks,
                         ...(teammateTasks !== undefined ? { teammateTasks } : {}),
                         learnings,
+                        ...(techniques.length > 0 ? { techniques } : {}),
                         ...(skillCandidates.length > 0
                             ? {
                                   skillCandidates,

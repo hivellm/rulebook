@@ -80,21 +80,47 @@ What was asked, which agents ran and what is open is kept per session in
 `.rulebook/sessions/` (local, not committed). A task says what the work is; the
 journal says where a session stopped. See `orchestration.md` section 8.
 
-## Recurring requests become skills
+## Techniques: work that comes back gets better
 
-Context is limited and sessions rotate, so a procedure worked out once is lost
-unless it is stored where the harness reloads it: a skill.
+A technique is a kind of work this project repeats: a stage (`migration`,
+`release`), a procedure, a deliverable. Its lessons live in `.rulebook/learnings/`
+(committed) and climb one step each time they return:
 
-1. Did the operator ask for this before? Check `rulebook_session start`
-   (`skillCandidates`) and `rulebook_memory {kind:"learning", action:"list"}`.
-2. Done it once? Capture the procedure as a learning — exact commands, files,
-   how to verify — with `rulebook_memory {kind:"learning", action:"add", title,
-   content}`. Capturing the **same title** again bumps its count instead of
-   duplicating it.
-3. Seen 2+ times? Promote: `rulebook_memory {kind:"learning", action:"promote",
-   id, target:"skill"}` writes `.claude/skills/<slug>/SKILL.md` (user-owned,
-   survives `rulebook update`). Tighten it into when-to-use / steps / verify.
-   Next time, load the skill instead of re-deriving the work.
+| Seen | Where it lives | Who applies it |
+|---|---|---|
+| once | a lesson with its `check` | whoever reads the brief |
+| 2+ | the technique's skill, `.claude/skills/<technique>/SKILL.md` | whoever loads the skill |
+| again after that | a test, script or hook | the machine |
+
+All calls are `rulebook_memory {kind:"learning", ...}`; the CLI is `rulebook learn`.
+
+1. **Before the work**: `action:"brief", technique`. It returns the skill, the
+   accepted references and the lessons not in the skill yet. Start from the
+   closest reference, not from scratch or from the nearest script. Without
+   `technique` it lists the names: reuse one instead of inventing a synonym, and
+   name a new one with the word the operator uses for that work. A prompt that
+   says the name brings the checks along by itself (session journal hook).
+2. **A lesson** is recorded when the operator corrects a result, when a cause was
+   hard to find, or when the same request comes back. In the same turn as the
+   fix: `action:"add"` with `title` (what goes wrong, in one line), `content`
+   (symptom, cause, fix, where it does not apply, the evidence), `technique`,
+   `check` (concrete: a command, a measure with its limit, what to look at) and
+   `proven:true` only when the fix was seen working. An unproven cause is written
+   as a hypothesis. Not a lesson: what the code, a test or git already says.
+3. **It returns**: `add` with the **same title** counts it and replaces the text,
+   so write the whole lesson again, better.
+4. **At 2+**: `action:"promote", id, target:"skill"` adds a line to the
+   technique's skill (user-owned, survives `rulebook update`). Work that line
+   into the step it changes and delete it: a skill is a procedure, not a diary.
+   Without a technique, the learning becomes a skill of its own.
+5. **It returned although the skill teaches it**: words are not holding it. Turn
+   the check into a test, script or hook, or change the technique; then promote
+   again. Two failures of the same kind mean the method is wrong, not the try.
+6. **The operator accepted a result**: `add` with `reference:true`: the path or
+   commit, what made it good, the numbers to match. Only what the operator
+   accepted, never your own judgement of it.
+7. **It no longer holds**: `action:"retire", id, content` with the reason. A brief
+   with more than 15 open lessons needs merging, promoting and retiring.
 
 ## Spec format
 

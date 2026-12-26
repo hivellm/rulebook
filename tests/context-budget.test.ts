@@ -56,9 +56,9 @@ import type { ProjectConfig } from '../src/types.js';
 // override 825/811 (the override is the shipped placeholder template, ~53),
 // CLAUDE.local.md 42, always-on rules 196 (typesafe.md + mcp-tool-reference.md),
 // skill listing 70, deferred MCP names 59. v8.0.0 adds the Session continuity
-// section (the model's part of the session journal): measured 1,371/1,358, from
-// 1,203 at v7.7.0. Ceiling = judgment + ~9 %.
-const CLAUDE_ALWAYS_ON_BUDGET = 1500;
+// and Techniques sections (what only the model can do for the journal and the
+// lessons): measured 1,524/1,511, from 1,203 at v7.7.0. Ceiling = judgment + ~9 %.
+const CLAUDE_ALWAYS_ON_BUDGET = 1660;
 // Agents are opt-in, but projects upgraded from v5/v6 keep them (update refreshes
 // them): the 11 shipped agents add 463 listing tokens, measured 1,911/1,886 at
 // v7.5.0, 1,655/1,641 since the Codex block is a comment (phase5). Ceiling =
@@ -75,8 +75,8 @@ const PROMPT_HOOK_CONTEXT_BUDGET = 260;
 // measured 351 (judgment) / 340 (orchestrator) at v7.5.0; 385/374 at phase5 —
 // +21 for the shipped placeholder template (init wrote a shorter fallback
 // before), +13 for the block's "in force" note. Without an override Codex reads
-// the lean AGENTS.md, measured 784/796; 874/886 at v8.0.0 (changelog fragments in
-// 7.7, the resumable-sessions rule in 8.0). Ceilings = measured + ~8–10 %.
+// the lean AGENTS.md, measured 784/796; 922/934 at v8.0.0 (changelog fragments in
+// 7.7, the resumable-sessions and techniques rules in 8.0). Ceilings = measured + ~8–10 %.
 const CODEX_OVERRIDE_BUDGET = 425;
 const CODEX_AGENTS_MD_BUDGET = 960;
 

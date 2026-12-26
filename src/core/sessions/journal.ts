@@ -34,6 +34,8 @@ export type JournalEvent =
     | { e: 'note'; text: string }
     /** Something that stays true: a rule of the operator, a decision, whose files are whose. */
     | { e: 'keep'; text: string }
+    /** Techniques whose lessons were put in front of the agent: once per context. */
+    | { e: 'brief'; names: string[] }
     | { e: 'agent'; id: string; type: string }
     | { e: 'agent-done'; id: string; result: string }
     /** `running`: ids of the background agents still running, when Claude Code reports them. */
@@ -88,6 +90,8 @@ export interface SessionView {
     agents: SessionAgent[];
     notes: Array<{ at: string; text: string }>;
     kept: KeptFact[];
+    /** Techniques briefed since the last start or compaction. */
+    briefed: string[];
     lastTurn?: string;
     movedTo?: string;
 }
@@ -181,6 +185,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         agents: [],
         notes: [],
         kept: [],
+        briefed: [],
     };
     const close = (request: SessionRequest, outcome?: string): void => {
         request.open = false;
@@ -194,6 +199,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 view.source = event.source;
                 view.pid = event.pid;
                 view.transcript = event.transcript ?? view.transcript;
+                view.briefed = [];
                 // Compaction keeps the process and its agents; every other start is a new one.
                 if (event.source !== 'compact') {
                     for (const a of view.agents) if (a.status === 'running') a.status = 'lost';
@@ -227,6 +233,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     text: event.text,
                     open: true,
                 });
+                break;
+            case 'brief':
+                view.briefed.push(...event.names);
                 break;
             case 'agent': {
                 const known = view.agents.find((a) => a.id === event.id);

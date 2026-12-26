@@ -1,24 +1,90 @@
-import { existsSync, mkdirSync, readdirSync } from 'fs';
+import { existsSync } from 'fs';
 import { join } from 'path';
 import { readFile as readFileUtil, writeFile as writeFileUtil } from '../../utils/file-system.js';
 import type { Learning, KnowledgeCategory } from '../../types.js';
 import { DecisionManager } from './decision-manager.js';
 import { KnowledgeManager } from './knowledge-manager.js';
 import { PROJECT_SKILLS_DIR } from '../skills/skills-manager.js';
+import {
+    cameBack,
+    isOpenLesson,
+    readLearnings,
+    slugify,
+    techniqueCounts,
+    type TechniqueCount,
+} from './techniques.js';
 
 const LEARNINGS_DIR = 'learnings';
 
 /** A learning captured this many times (same title) is a skill candidate. */
 export const SKILL_CANDIDATE_MIN_OCCURRENCES = 2;
 
-function slugify(title: string): string {
-    return title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '');
-}
+/** Open lessons one brief shows; past this the technique needs consolidating. */
+const BRIEF_LESSONS = 15;
+/** A skill longer than this costs more context than its lessons save. */
+const LONG_SKILL_LINES = 200;
 
 export type PromoteTarget = 'knowledge' | 'decision' | 'skill';
+
+export interface BriefLesson {
+    id: string;
+    title: string;
+    /** The check, or the start of the lesson when none was recorded. */
+    check: string;
+    seen: number;
+    proven: boolean;
+}
+
+/** What to read before working in a technique. */
+export interface TechniqueBrief {
+    technique: string;
+    /** The technique's skill, when it has one: the procedure to follow. */
+    skill?: string;
+    /** Results the operator accepted: start from the closest one. */
+    references: Array<{ id: string; title: string; content: string }>;
+    /** Lessons the skill does not carry yet, the most recurrent first. */
+    lessons: BriefLesson[];
+    /** Lessons that returned although the skill teaches them. */
+    cameBack: BriefLesson[];
+    /** Open lessons beyond the ones listed. */
+    more: number;
+    next?: string;
+}
+
+const oneLine = (text: string, max: number): string => {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+const byRecurrence = (a: Learning, b: Learning): number =>
+    (b.occurrences ?? 1) - (a.occurrences ?? 1) ||
+    (b.lastSeenAt ?? b.createdAt).localeCompare(a.lastSeenAt ?? a.createdAt);
+
+const briefLesson = (l: Learning): BriefLesson => ({
+    id: l.id,
+    title: l.title,
+    check: oneLine(l.check || l.content, 300),
+    seen: l.occurrences ?? 1,
+    proven: l.proven === true,
+});
+
+/** What a lesson needs next to stop costing time, or undefined when nothing. */
+export function nextStep(learning: Learning): string | undefined {
+    if (learning.reference || learning.retired) return undefined;
+    if (cameBack(learning)) {
+        return (
+            `The skill "${learning.promotedTo?.id}" already teaches this and it came back: words are not holding it. ` +
+            'Turn the check into a test, script or hook, or change the technique; then promote it again to update the skill.'
+        );
+    }
+    if (!learning.promotedTo && (learning.occurrences ?? 1) >= SKILL_CANDIDATE_MIN_OCCURRENCES) {
+        return `Seen ${learning.occurrences} times: promote it with target "skill".`;
+    }
+    if (learning.technique && !learning.check) {
+        return 'No check recorded: capture it again with how the next run catches this before delivery.';
+    }
+    return undefined;
+}
 
 export class LearnManager {
     private projectRoot: string;
@@ -34,12 +100,6 @@ export class LearnManager {
         this.knowledgeManager = new KnowledgeManager(projectRoot, rulebookDir);
     }
 
-    private ensureDir(): void {
-        if (!existsSync(this.learningsPath)) {
-            mkdirSync(this.learningsPath, { recursive: true });
-        }
-    }
-
     private renderMarkdown(learning: Learning): string {
         const seen = learning.occurrences ?? 1;
         return [
@@ -52,6 +112,12 @@ export class LearnManager {
                 : '',
             learning.relatedTask ? `**Related Task**: ${learning.relatedTask}` : '',
             learning.tags.length > 0 ? `**Tags**: ${learning.tags.join(', ')}` : '',
+            learning.technique
+                ? `**Technique**: ${learning.technique}${learning.reference ? ' (accepted reference)' : ''}`
+                : '',
+            learning.check ? `**Check**: ${learning.check}` : '',
+            learning.proven !== undefined ? `**Proven**: ${learning.proven ? 'yes' : 'no'}` : '',
+            learning.retired ? `**Retired**: ${learning.retired}` : '',
             '',
             learning.content,
             '',
@@ -75,7 +141,8 @@ export class LearnManager {
      * Capture a learning. v7.2: capturing the same title again (unpromoted)
      * is a recurrence — the count grows and the newest content wins instead
      * of a duplicate file piling up. That count is what turns a repeated
-     * operator request into a skill candidate.
+     * operator request into a skill candidate. v8: a lesson its technique's
+     * skill already teaches keeps counting too, so that a return is seen.
      */
     async capture(
         title: string,
@@ -85,18 +152,40 @@ export class LearnManager {
             relatedTask?: string;
             relatedDecision?: number;
             tags?: string[];
+            technique?: string;
+            check?: string;
+            proven?: boolean;
+            reference?: boolean;
         } = {}
     ): Promise<Learning> {
-        this.ensureDir();
-
         const slug = slugify(title);
         const now = new Date().toISOString();
+        const technique = options.technique ? slugify(options.technique) : undefined;
+        if (options.technique && !technique) {
+            throw new Error(`Cannot derive a technique name from "${options.technique}"`);
+        }
+        if (options.reference && !technique) throw new Error('a reference requires technique');
+        const extra: Partial<Learning> = {
+            ...(technique ? { technique } : {}),
+            ...(options.check ? { check: options.check } : {}),
+            ...(options.proven !== undefined ? { proven: options.proven } : {}),
+            ...(options.reference ? { reference: true } : {}),
+        };
 
         const existing = (await this.list()).find(
-            (l) => !l.promotedTo && slugify(l.title) === slug
+            (l) =>
+                slugify(l.title) === slug &&
+                !l.retired &&
+                (!l.promotedTo || l.taughtAt !== undefined) &&
+                (!technique || !l.technique || l.technique === technique) &&
+                (l.reference ?? false) === (options.reference ?? false)
         );
         if (existing) {
-            existing.occurrences = (existing.occurrences ?? 1) + 1;
+            // A reference is replaced by the newer accepted result, not counted.
+            if (!existing.reference) existing.occurrences = (existing.occurrences ?? 1) + 1;
+            // What was proven is the old text; a rewritten one is proven anew.
+            if (existing.content !== content) delete existing.proven;
+            Object.assign(existing, extra);
             existing.lastSeenAt = now;
             existing.content = content;
             if (options.relatedTask) existing.relatedTask = options.relatedTask;
@@ -125,29 +214,14 @@ export class LearnManager {
             createdAt: now,
             occurrences: 1,
             lastSeenAt: now,
+            ...extra,
         };
         await this.write(learning);
         return learning;
     }
 
     async list(limit?: number): Promise<Learning[]> {
-        // Reading never creates the directory: no learnings yet is an empty list.
-        if (!existsSync(this.learningsPath)) return [];
-        const files = readdirSync(this.learningsPath).filter((f) => f.endsWith('.metadata.json'));
-        const learnings: Learning[] = [];
-
-        for (const file of files) {
-            const raw = await readFileUtil(join(this.learningsPath, file));
-            if (!raw) continue;
-            try {
-                learnings.push(JSON.parse(raw) as Learning);
-            } catch {
-                // skip malformed
-            }
-        }
-
-        // Sort newest first
-        learnings.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const learnings = await readLearnings(this.learningsPath);
         return limit ? learnings.slice(0, limit) : learnings;
     }
 
@@ -157,17 +231,52 @@ export class LearnManager {
      */
     async skillCandidates(min: number = SKILL_CANDIDATE_MIN_OCCURRENCES): Promise<Learning[]> {
         const all = await this.list();
-        return all
-            .filter((l) => !l.promotedTo && (l.occurrences ?? 1) >= min)
-            .sort(
-                (a, b) =>
-                    (b.occurrences ?? 1) - (a.occurrences ?? 1) ||
-                    (b.lastSeenAt ?? b.createdAt).localeCompare(a.lastSeenAt ?? a.createdAt)
-            );
+        return all.filter((l) => isOpenLesson(l) && (l.occurrences ?? 1) >= min).sort(byRecurrence);
+    }
+
+    async techniques(): Promise<TechniqueCount[]> {
+        return techniqueCounts(await this.list());
+    }
+
+    /** What to read before working in a technique, or null when it is unknown. */
+    async brief(name: string): Promise<TechniqueBrief | null> {
+        const technique = slugify(name);
+        const own = (await this.list()).filter((l) => l.technique === technique && !l.retired);
+        const skill = technique ? this.skillPath(technique) : '';
+        const hasSkill = skill !== '' && existsSync(skill);
+        if (own.length === 0 && !hasSkill) return null;
+        const open = own.filter(isOpenLesson).sort(byRecurrence);
+        const more = Math.max(0, open.length - BRIEF_LESSONS);
+        const next = [
+            open.some((l) => (l.occurrences ?? 1) >= SKILL_CANDIDATE_MIN_OCCURRENCES) &&
+                'Lessons seen 2+ times belong in the skill: promote them.',
+            more > 0 &&
+                'Too many open lessons: merge duplicates, promote, retire what no longer holds.',
+        ].filter(Boolean);
+        return {
+            technique,
+            ...(hasSkill ? { skill } : {}),
+            references: own
+                .filter((l) => l.reference)
+                .map((l) => ({ id: l.id, title: l.title, content: l.content })),
+            lessons: open.slice(0, BRIEF_LESSONS).map(briefLesson),
+            cameBack: own.filter(cameBack).sort(byRecurrence).map(briefLesson),
+            more,
+            ...(next.length > 0 ? { next: next.join(' ') } : {}),
+        };
+    }
+
+    /** Take a lesson or reference out of force, with the reason. Nothing is deleted. */
+    async retire(id: string, reason: string): Promise<Learning | null> {
+        if (!reason.trim()) throw new Error('retire requires the reason');
+        const found = await this.show(id);
+        if (!found) return null;
+        found.learning.retired = reason.trim();
+        await this.write(found.learning);
+        return found.learning;
     }
 
     async show(id: string): Promise<{ learning: Learning; content: string } | null> {
-        this.ensureDir();
         const metaPath = join(this.learningsPath, `${id}.metadata.json`);
         if (!existsSync(metaPath)) return null;
 
@@ -217,6 +326,53 @@ export class LearnManager {
         ].join('\n');
     }
 
+    /** The first version of a technique's skill; its lessons arrive one by one. */
+    private static renderTechniqueSkill(technique: string, description?: string): string {
+        const summary =
+            description?.replace(/\n/g, ' ').trim() ||
+            `How this project does ${technique}, with the lessons learned. Read before working on it.`;
+        return [
+            '---',
+            `name: ${technique}`,
+            `description: ${summary}`,
+            '---',
+            `# ${technique}`,
+            '',
+            'This procedure improves with use. Work a line of Lessons into the step it changes, then delete the line.',
+            '',
+            '## Steps',
+            '',
+            `1. \`rulebook learn brief ${technique}\`: accepted references and lessons not written here yet.`,
+            '2. Start from the closest accepted reference, not from scratch.',
+            '3. Run every check below and in the brief before delivering.',
+            '',
+        ].join('\n');
+    }
+
+    /** Add the lesson to the skill's Lessons section, or replace its earlier line. */
+    static withLesson(skill: string, learning: Learning): string {
+        const eol = skill.includes('\r\n') ? '\r\n' : '\n';
+        const lines = skill.trimEnd().split(/\r?\n/);
+        const marker = `<!-- learning:${learning.id} -->`;
+        const seen = learning.occurrences ?? 1;
+        const line =
+            `- **${oneLine(learning.title, 200)}** ${oneLine(learning.content, 400)}` +
+            `${learning.check ? ` Check: ${oneLine(learning.check, 300)}` : ''}` +
+            ` (seen ${seen}×, ${learning.proven ? 'proven' : 'not proven yet'}) ${marker}`;
+        const known = lines.findIndex((l) => l.includes(marker));
+        if (known !== -1) {
+            lines[known] = line;
+            return lines.join(eol) + eol;
+        }
+        const heading = lines.findIndex((l) => /^## Lessons\s*$/.test(l));
+        if (heading === -1) return [...lines, '', '## Lessons', '', line].join(eol) + eol;
+        let end = lines.findIndex((l, i) => i > heading && /^#{1,2} /.test(l));
+        if (end === -1) end = lines.length;
+        while (end > heading + 1 && lines[end - 1].trim() === '') end--;
+        lines.splice(end, 0, ...(end === heading + 1 ? ['', line] : [line]));
+        return lines.join(eol) + eol;
+    }
+
     async promote(
         id: string,
         target: PromoteTarget,
@@ -226,15 +382,19 @@ export class LearnManager {
             /** skill: one-line description for the SKILL.md frontmatter. */
             description?: string;
         } = {}
-    ): Promise<{ type: PromoteTarget; id: string; path?: string } | null> {
+    ): Promise<{ type: PromoteTarget; id: string; path?: string; next?: string } | null> {
         const result = await this.show(id);
         if (!result) return null;
 
         const { learning } = result;
+        if (learning.retired) throw new Error(`"${id}" is retired: ${learning.retired}`);
+        if (learning.reference)
+            throw new Error(`"${id}" is a reference: the brief already shows it`);
         const title = options.title ?? learning.title;
 
         let targetId: string;
         let path: string | undefined;
+        let next: string | undefined;
 
         if (target === 'knowledge') {
             const entry = await this.knowledgeManager.add('pattern', title, {
@@ -250,6 +410,20 @@ export class LearnManager {
                 relatedTasks: learning.relatedTask ? [learning.relatedTask] : undefined,
             });
             targetId = String(decision.id);
+        } else if (learning.technique) {
+            // One skill per technique, better with each lesson.
+            targetId = learning.technique;
+            path = this.skillPath(targetId);
+            const before = existsSync(path)
+                ? await readFileUtil(path)
+                : LearnManager.renderTechniqueSkill(targetId, options.description);
+            const after = LearnManager.withLesson(before, learning);
+            await writeFileUtil(path, after);
+            learning.taughtAt = learning.occurrences ?? 1;
+            next =
+                after.split('\n').length > LONG_SKILL_LINES
+                    ? `The skill has over ${LONG_SKILL_LINES} lines: consolidate it, work the lessons into the steps and drop what no longer holds.`
+                    : 'Work the new line under Lessons into the step it changes, then delete the line.';
         } else {
             const slug = slugify(title);
             if (!slug) throw new Error(`Cannot derive a skill name from "${title}"`);
@@ -259,7 +433,6 @@ export class LearnManager {
                     `Skill "${slug}" already exists at ${path} — edit it instead of promoting again`
                 );
             }
-            mkdirSync(join(path, '..'), { recursive: true });
             await writeFileUtil(
                 path,
                 LearnManager.renderSkill(
@@ -278,6 +451,11 @@ export class LearnManager {
             JSON.stringify(learning, null, 2)
         );
 
-        return path ? { type: target, id: targetId, path } : { type: target, id: targetId };
+        return {
+            type: target,
+            id: targetId,
+            ...(path ? { path } : {}),
+            ...(next ? { next } : {}),
+        };
     }
 }

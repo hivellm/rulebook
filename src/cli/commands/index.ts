@@ -62,6 +62,8 @@ export {
     knowledgeShowCommand,
     knowledgeRemoveCommand,
     learnCaptureCommand,
+    learnBriefCommand,
     learnListCommand,
     learnPromoteCommand,
+    learnRetireCommand,
 } from './context-intelligence.js';

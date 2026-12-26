@@ -80,6 +80,9 @@ function logOpen(view: SessionView, log: (line: string) => void): void {
     const open = openRequests(view);
     log(`Session ${shortId(view.id)}: ${open.length} open request(s)`);
     for (const r of open) log(`  ${r.id}  ${oneLine(r.text, 200)}`);
+    const kept = keptFacts(view);
+    if (kept.length > 0) log(`Still valid: ${kept.length} fact(s)`);
+    for (const k of kept) log(`  ${k.id}  ${oneLine(k.text, 100)}`);
 }
 
 export async function sessionCheckpointCommand(
@@ -137,7 +140,12 @@ export async function sessionShowCommand(
         log(`Started ${localTime(view.startedAt)}, last event ${localTime(view.lastAt)}`);
         if (view.movedTo) log(`Continued in session ${shortId(view.movedTo)}`);
         if (view.transcript) log(`Transcript: ${view.transcript}`);
-        log(chalk.bold('\nRequests'));
+        const now = view.notes[view.notes.length - 1];
+        if (now) {
+            log(chalk.bold(`\nWhere it stands (${localTime(now.at)})`) + `\n  ${now.text}`);
+        }
+        // A request keeps the words it was made with; only checkpoints move on.
+        log(chalk.bold('\nRequests') + (now ? ', as first written: the above is newer' : ''));
         for (const r of view.requests) {
             // Whole texts: this is where an agent checks what the next one will read.
             log(`  [${r.open ? ' ' : 'x'}] ${r.id}  ${r.text}`);
@@ -157,9 +165,9 @@ export async function sessionShowCommand(
                 if (a.result) log(chalk.gray(`          ${oneLine(a.result, 300)}`));
             }
         }
-        if (view.notes.length > 0) {
-            log(chalk.bold('\nCheckpoints'));
-            for (const n of view.notes) log(`  ${localTime(n.at)}  ${n.text}`);
+        if (view.notes.length > 1) {
+            log(chalk.bold('\nEarlier checkpoints'));
+            for (const n of view.notes.slice(0, -1)) log(`  ${localTime(n.at)}  ${n.text}`);
         }
         if (view.lastTurn) log(chalk.bold('\nLast message') + `\n${view.lastTurn}`);
         return 0;

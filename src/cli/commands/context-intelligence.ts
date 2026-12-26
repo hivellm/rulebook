@@ -125,8 +125,12 @@ export async function learnCaptureCommand(options: {
     content?: string;
     relatedTask?: string;
     tags?: string;
+    technique?: string;
+    check?: string;
+    proven?: boolean;
+    reference?: boolean;
 }): Promise<void> {
-    const { LearnManager } = await import('../../core/tasks/learn-manager.js');
+    const { LearnManager, nextStep } = await import('../../core/tasks/learn-manager.js');
     const mgr = new LearnManager(process.cwd());
     const title = options.title ?? 'Untitled learning';
     const content = options.content ?? '';
@@ -138,8 +142,14 @@ export async function learnCaptureCommand(options: {
             source: 'manual',
             relatedTask: options.relatedTask,
             tags,
+            technique: options.technique,
+            check: options.check,
+            proven: options.proven,
+            reference: options.reference,
         });
-        spinner.succeed(`Learning captured: ${learning.title}`);
+        spinner.succeed(`Learning captured: ${learning.title} (${learning.id})`);
+        const next = nextStep(learning);
+        if (next) console.log(`  Next: ${next}`);
     } catch (error) {
         spinner.fail(`Failed: ${String(error)}`);
     }
@@ -157,7 +167,76 @@ export async function learnListCommand(options: { limit?: string }): Promise<voi
     for (const l of learnings) {
         const badge = l.source === 'task-archive' ? chalk.yellow('archive') : chalk.dim('manual');
         const promoted = l.promotedTo ? chalk.green(` → ${l.promotedTo.type}`) : '';
-        console.log(`  ${badge}  ${l.title}${promoted}`);
+        const technique = l.technique ? chalk.cyan(`  ${l.technique}`) : '';
+        const retired = l.retired ? chalk.dim('  retired') : '';
+        console.log(`  ${badge}  ${l.title}${promoted}${technique}${retired}`);
+    }
+}
+
+type Log = (line: string) => void;
+
+/** `rulebook learn brief [technique]`: what to read before that kind of work. */
+export async function learnBriefCommand(
+    technique?: string,
+    log: Log = console.log,
+    projectRoot: string = process.cwd()
+): Promise<number> {
+    const { LearnManager } = await import('../../core/tasks/learn-manager.js');
+    const mgr = new LearnManager(projectRoot);
+    const brief = technique ? await mgr.brief(technique) : null;
+    if (!brief) {
+        const known = await mgr.techniques();
+        if (technique) log(`No lessons under "${technique}" yet.`);
+        log(
+            known.length === 0
+                ? 'No techniques recorded. Start one: rulebook learn capture --technique <name> …'
+                : `Techniques: ${known.map((t) => `${t.name} (${t.lessons})`).join(', ')}`
+        );
+        return 0;
+    }
+    log(`Technique: ${brief.technique}`);
+    if (brief.skill) log(`Procedure: ${brief.skill}`);
+    if (brief.references.length > 0) {
+        log('Start from (accepted by the operator):');
+        for (const r of brief.references) log(`  - ${r.title}: ${r.content}  [${r.id}]`);
+    }
+    const print = (heading: string, lessons: typeof brief.lessons): void => {
+        if (lessons.length === 0) return;
+        log(heading);
+        for (const l of lessons) {
+            const marks = [l.seen > 1 ? `seen ${l.seen}×` : '', l.proven ? '' : 'not proven yet'];
+            const note = marks.filter(Boolean).join(', ');
+            log(`  - ${l.title}${note ? ` (${note})` : ''}  [${l.id}]`);
+            log(`    check: ${l.check}`);
+        }
+    };
+    print(
+        'Came back although the procedure teaches it (needs a test, script or hook):',
+        brief.cameBack
+    );
+    print('Lessons not in the procedure yet:', brief.lessons);
+    if (brief.more > 0) log(`  … ${brief.more} more`);
+    if (brief.lessons.length + brief.cameBack.length > 0) {
+        log('Whole text: .rulebook/learnings/<id>.md');
+    }
+    if (brief.next) log(`Next: ${brief.next}`);
+    return 0;
+}
+
+export async function learnRetireCommand(
+    id: string,
+    reason: string,
+    log: Log = console.log,
+    projectRoot: string = process.cwd()
+): Promise<number> {
+    const { LearnManager } = await import('../../core/tasks/learn-manager.js');
+    try {
+        const learning = await new LearnManager(projectRoot).retire(id, reason);
+        log(learning ? `Retired: ${learning.title}` : `Learning "${id}" not found.`);
+        return learning ? 0 : 1;
+    } catch (error) {
+        log(`Failed: ${String(error)}`);
+        return 1;
     }
 }
 
@@ -183,7 +262,7 @@ export async function learnPromoteCommand(
         }
         spinner.succeed(
             result.path
-                ? `Learning promoted to skill "${result.id}" → ${result.path} (tighten it into a procedure)`
+                ? `Learning promoted to skill "${result.id}" → ${result.path} (${result.next ?? 'tighten it into a procedure'})`
                 : `Learning promoted to ${result.type} (id: ${result.id}).`
         );
     } catch (error) {

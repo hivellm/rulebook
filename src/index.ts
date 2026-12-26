@@ -57,8 +57,10 @@ import {
     knowledgeShowCommand,
     knowledgeRemoveCommand,
     learnCaptureCommand,
+    learnBriefCommand,
     learnListCommand,
     learnPromoteCommand,
+    learnRetireCommand,
     // Analysis commands (v5.3.0)
     // Doctor command (v5.3.0)
     doctorCommand,
@@ -822,9 +824,26 @@ learnCommand
     .option('--content <content>', 'Learning content')
     .option('--related-task <taskId>', 'Related task ID')
     .option('--tags <tags>', 'Comma-separated tags')
-    .action((options: { title?: string; content?: string; relatedTask?: string; tags?: string }) =>
-        learnCaptureCommand(options)
-    );
+    .option('--technique <name>', 'Kind of work it belongs to (release, migration, …)')
+    .option('--check <text>', 'How the next run catches this before delivery')
+    .option('--proven', 'The fix was seen working')
+    .option('--reference', 'Not a lesson: a result the operator accepted, to start from')
+    .action((options: Parameters<typeof learnCaptureCommand>[0]) => learnCaptureCommand(options));
+
+learnCommand
+    .command('brief [technique]')
+    .description('What to read before working in a technique; without a name, lists them')
+    .action(async (technique?: string) => {
+        process.exitCode = await learnBriefCommand(technique);
+    });
+
+learnCommand
+    .command('retire <id>')
+    .description('Take a lesson or reference out of force; the file stays')
+    .requiredOption('--reason <text>', 'Why it no longer holds')
+    .action(async (id: string, options: { reason: string }) => {
+        process.exitCode = await learnRetireCommand(id, options.reason);
+    });
 
 learnCommand
     .command('list')

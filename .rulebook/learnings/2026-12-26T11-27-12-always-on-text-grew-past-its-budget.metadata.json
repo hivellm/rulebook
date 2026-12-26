@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T11-27-12-always-on-text-grew-past-its-budget",
+  "title": "Always-on text grew past its budget",
+  "content": "Every line in templates/core/claude-md.md is paid in every session of every project. Tighten the text first; move the ceiling only with a new measurement and its line in the test comment.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T11:27:12.056Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T11:27:12.056Z",
+  "technique": "templates",
+  "check": "npx vitest run tests/context-budget.test.ts tests/v7-budgets.test.ts",
+  "proven": true
+}

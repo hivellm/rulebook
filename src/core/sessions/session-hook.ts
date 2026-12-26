@@ -19,6 +19,7 @@ import {
     type SessionRequest,
     type SessionView,
 } from './journal.js';
+import { promptTechniques, techniqueLine } from '../tasks/techniques.js';
 import type { RulebookConfig } from '../../types.js';
 
 /**
@@ -26,7 +27,8 @@ import type { RulebookConfig } from '../../types.js';
  * session journal needs. It records and informs; it never blocks a prompt, a
  * turn or an agent (the retired v6 handoff did, docs/analysis/session-auto-cleanup/
  * F-003). It adds context at session start, and on a prompt only while earlier
- * requests or agents are open, so an ordinary question costs no tokens.
+ * requests or agents are open or when it names a technique for the first time,
+ * so an ordinary question costs no tokens.
  */
 
 /** Claude Code events the hook is installed on. None of them runs per tool call. */
@@ -42,7 +44,11 @@ export const SESSION_HOOK_EVENTS = [
 const LISTED_REQUESTS = 5;
 const LISTED_SESSIONS = 3;
 const REQUEST_CHARS = 120;
-const KEPT_CHARS = 300;
+/**
+ * Kept facts are rules: they come back whole. Only when all of them together
+ * pass this (Claude Code cuts hook context at 10,000 characters) is each cut.
+ */
+const KEPT_TOTAL_CHARS = 6000;
 
 export interface SessionHookContext {
     projectRoot: string;
@@ -83,7 +89,9 @@ export async function sessionHook(
             const view = await readSession(root, id);
             if (!view) return null;
             const others = (await listSessions(root)).filter((s) => s.view.id !== view.id);
-            return context('SessionStart', await startContext(view, others));
+            const techniques = await techniqueLine(root);
+            const text = await startContext(view, others);
+            return context('SessionStart', techniques ? `${text}\n${techniques}` : text);
         }
         case 'UserPromptSubmit': {
             // Notifications and agent messages are not requests of the operator.
@@ -95,7 +103,10 @@ export async function sessionHook(
             // No SessionStart told this session its id: the first prompt does.
             const announce = view?.source === 'late' && view.prompts === 1;
             const text = view && (await promptContext(view, request.key, announce));
-            return text ? context('UserPromptSubmit', text) : null;
+            const technique = await promptTechniques(root, prompt, view?.briefed ?? []);
+            if (technique) await appendEvents(root, id, [{ e: 'brief', names: technique.names }]);
+            const parts = [text, technique?.text].filter(Boolean);
+            return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
         }
         case 'SubagentStart':
             if (str(input.agent_id)) {
@@ -199,7 +210,8 @@ export async function startContext(
     ];
     const kept = keptFacts(view);
     if (kept.length > 0) {
-        lines.push('Still valid:', ...kept.map((k) => `- ${k.id} ${oneLine(k.text, KEPT_CHARS)}`));
+        const share = Math.max(300, Math.floor(KEPT_TOTAL_CHARS / kept.length));
+        lines.push('Still valid:', ...kept.map((k) => `- ${k.id} ${oneLine(k.text, share)}`));
     }
     const open = openRequests(view);
     if (open.length > 0) {
@@ -207,7 +219,10 @@ export async function startContext(
         const lost = await agentList(view);
         if (lost) lines.push(`Agents without a recorded result: ${lost}.`);
         const note = view.notes[view.notes.length - 1];
-        if (note) lines.push(`Last checkpoint: ${oneLine(note.text, 600)}`);
+        if (note) lines.push(`Last checkpoint: ${oneLine(note.text, 1500)}`);
+    }
+    if (lines.some((l) => l.includes('…'))) {
+        lines.push(`Texts ending in … are cut; whole: \`rulebook session show ${session}\`.`);
     }
 
     const unfinished = others.filter((s) => isUnfinished(s.view, s.state));

@@ -465,6 +465,18 @@ export interface Learning {
         type: 'knowledge' | 'decision' | 'skill';
         id: string;
     };
+    /** v8: slug of the kind of work it belongs to; also names the technique's skill. */
+    technique?: string;
+    /** v8: how the next run catches this before delivery. */
+    check?: string;
+    /** v8: the fix was seen working. False or absent: still a hypothesis. */
+    proven?: boolean;
+    /** v8: not a lesson but a result the operator accepted, to start from. */
+    reference?: boolean;
+    /** v8: why it no longer holds. Kept on disk, out of every brief. */
+    retired?: string;
+    /** v8: `occurrences` when it last went into the technique's skill. */
+    taughtAt?: number;
 }
 
 export type {

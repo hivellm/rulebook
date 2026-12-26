@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T11-27-11-the-mcp-exit-time-test-fails-while-the-machine-is-busy",
+  "title": "The MCP exit-time test fails while the machine is busy",
+  "content": "tests/mcp-lifecycle.test.ts allows 100 ms and took 119 to 739 ms while other sessions kept the CPU at 100 %. Same code passed alone 3 of 3 and in a full run on a quiet machine. Not a defect of the change under test.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T11:27:11.581Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T11:27:11.581Z",
+  "technique": "tests",
+  "check": "On that failure alone: read the CPU load and run the file by itself three times before looking for a cause",
+  "proven": true
+}

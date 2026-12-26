@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T11-27-12-rulebook-update-repins-mcp-json-to-a-version-npm-does-not-have",
+  "title": "rulebook update repins .mcp.json to a version npm does not have",
+  "content": "An unpublished local build writes its own version into the npx entry, which then cannot start on a machine without it. Fix while the version is unpublished: put the previous pin back after the update.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T11:27:12.304Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T11:27:12.304Z",
+  "technique": "update-other-project",
+  "check": "git diff .mcp.json .gitignore in the project after rulebook update; npm view @hivehub/rulebook version equals the pin",
+  "proven": true
+}

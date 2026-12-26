@@ -149,6 +149,8 @@ When you delegate:
 
 - One subagent per independent part. Run independent subagents in parallel;
   run dependent ones in order.
+- Name the technique when the work has one: the subagent runs
+  `rulebook learn brief <technique>` before starting and reports what it learned.
 - Brief completely: the rulebook task id (if any), the goal, the files or areas
   involved, decisions already made, the constraints, and the report format. A
   complete brief saves the subagent from re-reading what you already know.
@@ -222,7 +224,15 @@ know is yours to record with `rulebook_session`.
   until `checkpoint` closes them: `done:["r3: outcome"]`. A dropped request is
   closed too, with the reason.
 - **Splitting.** A prompt with several requests: `checkpoint` with one `add`
-  entry each, before starting. The same for anything you leave for later.
+  entry each, before starting. The same for anything you leave for later. An
+  entry says what is wanted; progress and what is missing go in `summary`,
+  because an entry keeps its first wording.
+- **Keeping.** `summary` is where things stand now, and the next one replaces it.
+  It names what is still running (a build, a long job), and where its output goes.
+  What the next session must not rediscover goes in `keep`, one entry each: the
+  operator's rules and refusals, a decision and its reason, a block, the exact
+  build or test command, the uncommitted files that are yours. Kept facts come
+  back after compaction and move along with `resume`; `done:["k2"]` drops one.
 - **Parallel work.** Register what each agent does before dispatching:
   `rulebook_task` for multi-phase work, an `add` entry otherwise. On hand-back,
   close it with the outcome and put decisions and the next step in `summary`.

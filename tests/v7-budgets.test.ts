@@ -34,8 +34,9 @@ const MCP_TOOL_BUDGET = 8;
 // client metadata, not input schema; they add 584 B (measured 6134 = 5550 + 584;
 // ceiling = measured + 2 %).
 // v8.0: rulebook_session gains checkpoint and resume (session, add, done, from) instead of
-// a new tool (measured 6663, from 6190 at v7.7; ceiling = measured + 2 %).
-const MCP_SCHEMA_BYTES_BUDGET = 6800;
+// a new tool, and rulebook_memory gains techniques (brief, retire, technique, check, proven,
+// reference). Measured 7079, from 6190 at v7.7; ceiling = measured + 2 %.
+const MCP_SCHEMA_BYTES_BUDGET = 7220;
 // Node process startup dominates; generous CI-safe ceiling (Linux ~150ms,
 // Windows ~300ms). Regressions to full-CLI loading (~450ms+) still fail.
 const MCP_INIT_MS_BUDGET = 2000;

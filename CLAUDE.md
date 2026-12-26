@@ -41,18 +41,23 @@ Do small, local work yourself (files in context, ~3 or fewer to change). Delegat
 Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits. See `.rulebook/specs/orchestration.md`.
 
 ## Session continuity
-Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line:
+Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line (tool without `checkpoint`? `rulebook session --help`):
 - Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each. Multi-phase work also gets a `rulebook_task`.
-- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step).
+- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours.
 - Told that requests are open? Finish or close them; the operator never has to repeat one.
 - Unfinished session and the operator says continue: `resume`, check the disk, go on. No handoff files.
+
+## Techniques (work that comes back gets better)
+A technique is a kind of work: a stage, a procedure, a deliverable. `rulebook_memory {kind:"learning"}` or `rulebook learn`:
+- Before it: `brief`. Start from its accepted reference, follow its skill, run its checks.
+- After a correction or a hard-won cause: `add` with `technique`, cause and fix, `check` (how the next run catches it), `proven` only if seen working.
+- Result accepted by the operator: `add` with `reference:true`.
+- Same title again counts. At 2+ `promote` to the skill; back after that, make the check a test, script or hook.
 
 ## Rulebook (on demand — no ceremony for small fixes)
 - Multi-session or multi-phase work: track via the `rulebook` MCP (`rulebook_task`).
   Checklist order = dependencies; independent items may run in parallel.
-- Undecidable choice? `rulebook_task {action:"ask"}`, show the form. Same request
-  again? Capture a learning under one title; at 2+ promote it to a skill.
-- Optional: `rulebook_session` start (context), `rulebook_memory` (learnings).
+- Undecidable choice? `rulebook_task {action:"ask"}`, show the form.
 - Read a `.rulebook/specs/` spec when work touches its area.
 - Analyses: `docs/analysis/<slug>/`, numbered files, one theme each.
 - `/compact <focus>` at a task boundary (~60% context); after an archive

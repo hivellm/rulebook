@@ -253,23 +253,22 @@ rulebook decision list       # architecture decision records
 rulebook learn list          # captured implementation learnings
 ```
 
-#### Recurring requests become skills
+#### Techniques: work that comes back gets better (v8)
 
-Context is limited and sessions rotate, so a procedure worked out once is
-re-derived the next time the operator asks for it. Rulebook now closes that
-loop: capturing a learning under the **same title** again bumps its count
-instead of duplicating it, learnings seen twice or more show up as
-`skillCandidates` in `rulebook_session start`, and one call turns the
-procedure into a project skill:
+A technique is a kind of work the project repeats: a release, a migration, a
+type of deliverable. Before it, the agent reads one brief: the results you
+accepted, the procedure, and the lessons learned, each with the check that
+catches it. A correction becomes a lesson; seen twice, it goes into the
+technique's skill; back after that, Rulebook asks for a test, script or hook.
 
 ```bash
-rulebook learn promote <learning-id> skill   # → .claude/skills/<slug>/SKILL.md
-rulebook skills list --category project      # project skills, next to packaged ones
+rulebook learn brief release                 # what to read before a release
+rulebook learn capture --technique release --title ".." --content "cause, fix" --check ".."
+rulebook learn promote <learning-id> skill   # → .claude/skills/<technique>/SKILL.md
 ```
 
-The generated `SKILL.md` is scaffolded as a procedure (when to use, steps,
-verify), is user-owned, survives `rulebook update`, and is reloaded by the
-harness on demand. Promotion never overwrites an existing skill.
+Skills are user-owned, survive `rulebook update` and load on demand. Guide:
+[Techniques](docs/guides/techniques.md).
 
 ### Structural enforcement
 
@@ -458,7 +457,7 @@ See [MCP Server Setup](docs/guides/MCP_SERVER_SETUP.md) for the fast path.
 | Tool | Actions |
 |------|---------|
 | `rulebook_task` | create · list · show · update · archive (`tailWaiver`) · validate · delete |
-| `rulebook_memory` | knowledge / learnings / decisions × add · list · show · update · promote |
+| `rulebook_memory` | knowledge / learnings / decisions × add · list · show · update · promote; learnings: brief · retire |
 | `rulebook_session` | start (plans + tasks + learnings + unfinished sessions in ONE call) · checkpoint · resume · end (rotating history) |
 | `rulebook_skill` | list · show · search · enable · disable · validate |
 | `rulebook_rules` | list project rules |
@@ -508,6 +507,7 @@ rulebook changelog release <version> [--dry-run]   # Collect fragments into CHAN
 rulebook knowledge list
 rulebook decision list
 rulebook learn list
+rulebook learn brief [technique]                   # What to read before that kind of work
 
 # Workspace
 rulebook workspace init
@@ -584,6 +584,7 @@ Full documentation in [`/docs`](docs/):
 - [Team Mode](docs/guides/team-mode.md) — per-developer tasks when several people share a repo (7.6+)
 - [Changelog Fragments](docs/guides/changelog-fragments.md) — one file per change instead of shared CHANGELOG.md edits (7.7+)
 - [Session Journal](docs/guides/session-journal.md) — nothing asked is lost across sessions, windows or a crash (8.0+)
+- [Techniques](docs/guides/techniques.md) — lessons that come back before the work and grow into skills (8.0+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.
 

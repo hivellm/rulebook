@@ -327,6 +327,53 @@ describe('checkpoint', () => {
         expect(r.session.kept).toEqual([{ id: 'k1', text: rule, open: true }]);
     });
 
+    it('gives long kept facts back whole, and says where the rest of a cut text is', async () => {
+        const rule = `not mine: ${'src/some/file.cpp, '.repeat(40)}last.cpp`;
+        await checkpoint(ROOT, { session: A, keep: [rule], add: ['short'] });
+        const text = await fire('SessionStart', A, { source: 'compact' });
+        expect(text).toContain('last.cpp');
+        expect(text).not.toContain('are cut');
+        await checkpoint(ROOT, { session: A, add: ['long '.repeat(100)] });
+        expect(await fire('SessionStart', A, { source: 'compact' })).toContain(
+            'rulebook session show aaaaaaaa'
+        );
+    });
+
+    it('a prompt that names a technique brings its checks, once until compaction', async () => {
+        files.set(
+            `${ROOT}/.rulebook/learnings/x.metadata.json`,
+            JSON.stringify({
+                id: 'x',
+                title: 'Lockfile left behind',
+                content: 'c',
+                check: 'npm ci passes',
+                technique: 'release',
+                source: 'manual',
+                tags: [],
+                createdAt: '2026-01-01T00:00:00.000Z',
+            })
+        );
+        expect(await fire('SessionStart', A, { source: 'startup' })).toContain('release (1)');
+        expect(await prompt(A, 'what time is it, relea se?')).not.toContain('npm ci');
+        expect(await prompt(A, 'Prepare the Releases, please')).toContain('check: npm ci passes');
+        expect(await prompt(A, 'the release again')).not.toContain('npm ci');
+        await fire('SessionStart', A, { source: 'compact' });
+        expect(await prompt(A, 'finish the release')).toContain('npm ci passes');
+    });
+
+    it('show puts the latest checkpoint above requests that keep their first wording', async () => {
+        await checkpoint(ROOT, { session: A, add: ['editor; missing: tests'], note: 'started' });
+        await checkpoint(ROOT, { session: A, note: 'tests pass, docs missing' });
+        const lines: string[] = [];
+        await sessionShowCommand(A, { projectRoot: ROOT, log: (l) => void lines.push(l) });
+        const text = lines.join('\n');
+        expect(text.indexOf('tests pass, docs missing')).toBeLessThan(
+            text.indexOf('missing: tests')
+        );
+        expect(text.indexOf('Earlier checkpoints')).toBeLessThan(text.indexOf('started'));
+        expect(text.match(/tests pass, docs missing/g)).toHaveLength(1);
+    });
+
     it('keeps what the agent writes whole, and show prints it whole', async () => {
         const long = `${'word '.repeat(1200)}END`;
         const input = JSON.stringify({ add: [long], keep: ['"quoted" ação'] });
@@ -337,6 +384,8 @@ describe('checkpoint', () => {
             stdin: async () => input,
         };
         expect(await sessionCheckpointCommand(A, { json: true }, deps)).toBe(0);
+        // What was just recorded is confirmed, with the id that closes it.
+        expect(lines.join('\n')).toContain('k1  "quoted" ação');
         lines.length = 0;
         expect(await sessionShowCommand(A, deps)).toBe(0);
         expect(lines.join('\n')).toContain('word END');
