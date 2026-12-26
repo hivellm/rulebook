@@ -707,6 +707,15 @@ describe('the way the operator works', () => {
         expect(rules).toMatch(/^- word .*…\n\(cut: the whole is in /s);
     });
 
+    it('does not hold a session that was paused on purpose', async () => {
+        await checkpoint(ROOT, { session: A, add: ['port the parser'] });
+        expect(await stop(A, 'Sessão pausada para a troca de conta.')).toBeNull();
+        await prompt(A, 'vou ter q mudar de conta faz handoff e para tudo ai');
+        expect(await stop(A, 'tudo parado')).toBeNull();
+        await prompt(A, 'pode voltar');
+        expect(await stop(A, 'voltei')).toContain('port the parser');
+    });
+
     it('holds a turn once for each open request that waits for nobody', async () => {
         await prompt(A, 'port the parser');
         await checkpoint(ROOT, {

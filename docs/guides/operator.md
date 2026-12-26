@@ -30,7 +30,8 @@ asked to write it where it holds: here or in the project.
 When a turn ends, nothing runs in the background, and a request of yours is still open
 and waits for nobody, the [session journal](session-journal.md) hook holds the turn
 once for that request and names it. The agent goes on, closes it, or marks what only
-you can answer. Turn it off for a project with `"sessions": {"keepGoing": false}` in
+you can answer. A session paused on purpose (a pause, a handoff, a change of account) is
+not held. Turn it off for a project with `"sessions": {"keepGoing": false}` in
 `.rulebook/rulebook.json`.
 
 ## Limits

@@ -217,7 +217,7 @@ export async function sessionHook(
             // A command in the background: the turn ends to wait for it.
             const idle = Array.isArray(input.background_tasks) && !input.background_tasks.length;
             const left =
-                idle && ctx.config?.sessions?.keepGoing !== false
+                idle && ctx.config?.sessions?.keepGoing !== false && !paused(view, input)
                     ? openRequests(view).filter((r) => !r.waiting && !view.heldFor.includes(r.id))
                     : [];
             if (!lesson && left.length === 0) return null;
@@ -238,6 +238,15 @@ export async function sessionHook(
         default:
             return null;
     }
+}
+
+/** Stopped on purpose (a pause, a change of account): what is open waits for the return. */
+const PAUSED =
+    /\b(handoff|pausa|pausad[oa]s?|pausei|paused|trocar? de conta|para tudo|stop everything)\b/i;
+
+function paused(view: SessionView, input: Record<string, unknown>): boolean {
+    const asked = view.requests.filter((r) => r.auto).at(-1)?.text ?? '';
+    return PAUSED.test(asked) || PAUSED.test(str(input.last_assistant_message));
 }
 
 function keepGoingLine(open: readonly SessionRequest[]): string {
