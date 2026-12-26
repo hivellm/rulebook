@@ -584,6 +584,7 @@ Full documentation in [`/docs`](docs/):
 - [Team Mode](docs/guides/team-mode.md) — per-developer tasks when several people share a repo (7.6+)
 - [Changelog Fragments](docs/guides/changelog-fragments.md) — one file per change instead of shared CHANGELOG.md edits (7.7+)
 - [Session Journal](docs/guides/session-journal.md) — nothing asked is lost across sessions, windows or a crash (8.0+)
+- [Side Panel](docs/guides/panel.md) — agents at work, what waits for you, what is to do and done: `/plugin install rulebook --marketplace hivellm/rulebook` (8.0+)
 - [Techniques](docs/guides/techniques.md) — lessons that come back before the work and grow into skills (8.0+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.

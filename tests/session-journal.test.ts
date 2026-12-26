@@ -887,8 +887,14 @@ describe('the way the operator works', () => {
         ]);
         await resumeSession(ROOT, { session: B, from: A });
         expect(todo(B)).toMatchObject([{ typed: false }, { text: 'make the cover', typed: true }]);
+        await checkpoint(ROOT, { session: B, show: ['r2: The cover', 'painter: first layer'] });
+        expect(todo(B)).toMatchObject([{ id: 'r2', title: 'The cover' }, { id: 'r1' }]);
+        await expect(checkpoint(ROOT, { session: B, show: ['no id'] })).rejects.toThrow(/show/);
         await checkpoint(ROOT, { session: B, done: ['r1', 'r2'] });
         expect(todo(B)).toEqual([]);
+        const whole = JSON.parse(files.get(`${ROOT}/.rulebook/sessions/${B}.todo.json`)!);
+        expect(whole).toMatchObject({ closed: 2, agents: { painter: 'first layer' } });
+        expect(whole.done.map((d: { text: string }) => d.text)).toContain('The cover');
     });
 
     it('leaves a session alone that a script started: its last message is the result', async () => {

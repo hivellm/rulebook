@@ -1,0 +1,11 @@
+{
+  "name": "hivehub",
+  "owner": { "name": "HiveLLM" },
+  "plugins": [
+    {
+      "name": "rulebook",
+      "source": "./plugin",
+      "description": "Side panel with the agents at work, what waits for you, what is still to do and what is done"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "rulebook",
+  "version": "8.0.0",
+  "description": "Side panel with the agents at work, what waits for you, what is still to do and what is done",
+  "author": { "name": "HiveLLM" },
+  "homepage": "https://github.com/hivellm/rulebook#readme",
+  "types": "./types/index.d.ts"
+}

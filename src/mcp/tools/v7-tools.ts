@@ -594,6 +594,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             wait?: string[];
             keep?: string[];
             learned?: string[];
+            show?: string[];
             summary?: string;
         }
     ): Promise<ToolResult> {
@@ -620,6 +621,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 wait: args.wait,
                 keep: args.keep,
                 learned: args.learned,
+                show: args.show,
                 note: args.summary,
             });
             const { consolidationLine } = await import('../../core/tasks/consolidation.js');
@@ -694,6 +696,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     .optional()
                     .describe('checkpoint: rules/decisions that stay valid'),
                 learned: z.array(z.string()).optional().describe('checkpoint: "r3: what, file"'),
+                show: z.array(z.string()).optional().describe('panel: "r3: title", "agent: line"'),
                 from: z.string().optional().describe('resume: session id'),
                 summary: z.string().optional().describe('end|checkpoint: state, next step'),
                 projectId: projectIdSchema,

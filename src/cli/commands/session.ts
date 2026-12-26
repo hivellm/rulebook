@@ -43,6 +43,7 @@ export interface CheckpointOptions {
     wait?: string[];
     keep?: string[];
     learned?: string[];
+    show?: string[];
     summary?: string;
 }
 
@@ -119,6 +120,7 @@ export async function sessionCheckpointCommand(
             wait,
             keep,
             learned,
+            show,
         } = options.json
             ? (JSON.parse(await (deps.stdin ?? readStdin)()) as CheckpointOptions)
             : options;
@@ -126,7 +128,7 @@ export async function sessionCheckpointCommand(
         // From the shell of another session: that one has to be told.
         const caller = process.env.CLAUDE_CODE_SESSION_ID;
         const outside = !!caller && !caller.startsWith(session);
-        const input = { session, note, add, done, wait, keep, learned, outside };
+        const input = { session, note, add, done, wait, keep, learned, show, outside };
         const view = await checkpoint(root, input);
         logOpen(view, log);
         const hint = checkpointHint(view, { keep, done, learned });

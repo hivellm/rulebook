@@ -519,10 +519,15 @@ sessionCommand
         'What was written down after a correction or an accepted result (repeatable)',
         repeatable
     )
+    .option(
+        '--show <rN: title | agent: line>',
+        'What the side panel shows, in the language of the operator (repeatable)',
+        repeatable
+    )
     .option('--summary <text>', 'Current state and next step')
     .option(
         '--json',
-        'Read {"add":[],"done":[],"wait":[],"keep":[],"learned":[],"summary":""} from stdin instead'
+        'Read {"add":[],"done":[],"wait":[],"keep":[],"learned":[],"show":[],"summary":""} from stdin instead'
     )
     .action(async (id: string, options: CheckpointOptions & { json?: boolean }) => {
         const { sessionCheckpointCommand } = await import('./cli/commands/session.js');

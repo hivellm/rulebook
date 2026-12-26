@@ -41,6 +41,7 @@ export type JournalEvent =
           typed?: boolean;
           /** Put here from another window: this session has to be told. */
           outside?: boolean;
+          title?: string;
           now?: string;
           from?: string;
           waiting?: string;
@@ -62,6 +63,8 @@ export type JournalEvent =
     /** The requests put here from another window were shown. */
     | { e: 'seen' }
     | { e: 'program' }
+    /** The line a panel shows for a request (`r3`) or an agent (its name), in the operator's language. */
+    | { e: 'show'; id: string; text: string }
     | { e: 'brief'; names: string[] }
     | { e: 'agent'; id: string; type: string }
     | { e: 'agent-done'; id: string; result: string }
@@ -86,6 +89,9 @@ export interface SessionRequest {
     auto: boolean;
     /** The operator's own words, here or in the session it came from. */
     typed: boolean;
+    /** A short name for it in the operator's language, for a panel. */
+    title?: string;
+    closedAt?: string;
     /** From another window, not shown to this session yet. */
     unseen?: boolean;
     outcome?: string;
@@ -138,6 +144,8 @@ export interface SessionView {
     lastPrompt?: { at: string; text: string };
     requests: SessionRequest[];
     agents: SessionAgent[];
+    /** What each agent is doing, by its name, in the operator's language. */
+    agentLines: Record<string, string>;
     notes: Array<{ at: string; text: string }>;
     kept: KeptFact[];
     /** When it last got the operator's file. */
@@ -200,6 +208,7 @@ export function requestEvent(
         outside?: boolean;
         from?: string;
         now?: string;
+        title?: string;
         waiting?: string;
         signal?: LearningSignal;
     } = {}
@@ -265,6 +274,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         prompts: 0,
         requests: [],
         agents: [],
+        agentLines: {},
         notes: [],
         kept: [],
         operatorAt: events[0].t,
@@ -278,8 +288,10 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         nudgeDue: false,
     };
     let nudged = true;
+    let now = '';
     const close = (request: SessionRequest, outcome?: string): void => {
         request.open = false;
+        request.closedAt = now;
         if (outcome) request.outcome = outcome;
     };
     const settled = (): void => {
@@ -289,6 +301,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         view.gated = false;
     };
     for (const event of events) {
+        now = event.t;
         // Any later activity means the session was reopened after its end.
         if (event.e !== 'end' && event.e !== 'moved') view.ended = undefined;
         switch (event.e) {
@@ -329,6 +342,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     auto: event.auto === true,
                     typed: event.auto === true || event.typed === true,
                     ...(event.outside ? { unseen: true } : {}),
+                    ...(event.title ? { title: event.title } : {}),
                     ...(event.from ? { from: event.from } : {}),
                     ...(event.now ? { now: event.now } : {}),
                     ...(event.waiting ? { waiting: event.waiting } : {}),
@@ -391,6 +405,12 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 view.nudgeDue = false;
                 for (const r of view.requests) r.signal = undefined;
                 break;
+            case 'show': {
+                const request = view.requests.find((r) => r.id === event.id);
+                if (request) request.title = event.text;
+                else if (!/^r\d+$/.test(event.id)) view.agentLines[event.id] = event.text;
+                break;
+            }
             case 'seen':
                 for (const r of view.requests) r.unseen = undefined;
                 break;
@@ -568,12 +588,27 @@ export async function writeTodo(root: string, view: SessionView): Promise<void> 
             text: r.text,
             typed: r.typed,
             at: r.at,
+            ...(r.title ? { title: r.title } : {}),
             ...(r.now ? { now: r.now } : {}),
             ...(r.waiting ? { waiting: r.waiting } : {}),
         }));
+    const closed = view.requests.filter((r) => !r.open);
+    const done = closed
+        .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
+        .slice(0, 10)
+        .map((r) => ({ id: r.id, text: r.title ?? r.text, at: r.closedAt }));
+    const todo = {
+        session: view.id,
+        at: view.lastAt,
+        locale: Intl.DateTimeFormat().resolvedOptions().locale,
+        open,
+        done,
+        closed: closed.length,
+        agents: view.agentLines,
+    };
     const file = sessionPath(root, view.id).replace(/\.jsonl$/, '.todo.json');
     try {
-        await fs.writeFile(file, JSON.stringify({ session: view.id, at: view.lastAt, open }));
+        await fs.writeFile(file, JSON.stringify(todo));
     } catch {
         // Only a copy: the journal has it all.
     }
@@ -730,6 +765,8 @@ export interface CheckpointInput {
     keep?: string[];
     /** `r3: what was learned, file`; without an id it answers for all that is due. */
     learned?: string[];
+    /** `r3: title` or `<agent name>: what it is doing`, in the operator's language, for the panel. */
+    show?: string[];
     note?: string;
     /** Written from another window: the session is told at its next activity. */
     outside?: boolean;
@@ -839,9 +876,16 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
         }
         events.push({ e: 'learned', ...(id ? { id } : {}), text: storedText(text, Infinity) });
     }
+    for (const entry of input.show ?? []) {
+        const match = entry.trim().match(/^([^:\s]+):\s*(\S[\s\S]*)$/);
+        if (!match)
+            throw new Error(`cannot show "${entry}"; use "r3: title" or "agent-name: line"`);
+        const id = /^r\d+$/i.test(match[1]) ? match[1].toLowerCase() : match[1];
+        events.push({ e: 'show', id, text: oneLine(redactSecrets(match[2]), 160) });
+    }
     if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note, Infinity) });
     if (events.length === 0)
-        throw new Error('checkpoint requires add, done, wait, keep, learned or summary');
+        throw new Error('checkpoint requires add, done, wait, keep, learned, show or summary');
     if (!existing) events.unshift({ e: 'start', source: 'manual' });
     if (input.outside) {
         for (const event of events) if (event.e === 'request') event.outside = true;
@@ -895,6 +939,7 @@ export async function resumeSession(
             requestEvent(r.text, {
                 from: `${shortId(from.id)}/${r.id}`,
                 ...(r.typed ? { typed: true } : {}),
+                ...(r.title ? { title: r.title } : {}),
                 ...(r.now ? { now: r.now } : {}),
                 ...(r.waiting ? { waiting: r.waiting } : {}),
                 ...(r.signal ? { signal: r.signal } : {}),

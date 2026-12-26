@@ -41,11 +41,12 @@ Do small, local work yourself (files in context, ~3 or fewer to change). Delegat
 Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits. See `.rulebook/specs/orchestration.md`.
 
 ## Session continuity
-Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash and `/clear`. Your part, `rulebook_session` with the `session` id from the journal line (tool without `checkpoint`? `rulebook session --help`):
-- Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each. Multi-phase work also gets a `rulebook_task`.
-- At the end of a block of work (not every commit): `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours; `done:["k2"]` drops one. News on a request: `add:["r3: state"]`.
+Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`. Your part, `rulebook_session` with the `session` id from the journal line (tool without `checkpoint`? `rulebook session --help`):
+- Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each.
+- At the end of a block of work: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours; `done:["k2"]` drops one. News on a request: `add:["r3: state"]`.
 - A question to the operator holds only its own request: `wait:["r3: what you asked"]`, go on with the rest.
-- Told that requests are open? Finish or close them; the operator never repeats one.
+- The operator's side panel, each step, in their language: `show:["r3: title", "agent-name: what it does now"]`.
+- Told that requests are open? Finish or close them.
 - Unfinished session and the operator says continue: `resume`, check the disk, go on. Handoff files only on request.
 
 ## Techniques (work that comes back gets better)
