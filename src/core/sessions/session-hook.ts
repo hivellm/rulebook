@@ -70,6 +70,8 @@ const LISTED_REQUESTS = 5;
 const LISTED_OLDEST = 2;
 const LISTED_SESSIONS = 3;
 const WORK_ASKED_EVERY = 8;
+/** A hold names every request it counts as asked for; the others wait for the next turn. */
+const HELD_REQUESTS = 12;
 const LONG_RUN_MINUTES = 30;
 const REQUEST_CHARS = 120;
 /** What the operator asked for, when a result is held against it. */
@@ -274,9 +276,10 @@ export async function sessionHook(
             const work = goOn && running ? await agentWork(view) : { returned: [], alone: [] };
             const isBack = (r: SessionRequest): boolean =>
                 work.returned.some((b) => b.requests.includes(r));
-            const left =
-                goOn && idle ? openRequests(view).filter((r) => toHold(r) && !isBack(r)) : [];
-            const alone = work.alone.filter(toHold);
+            const left = (
+                goOn && idle ? openRequests(view).filter((r) => toHold(r) && !isBack(r)) : []
+            ).slice(0, HELD_REQUESTS);
+            const alone = work.alone.filter(toHold).slice(0, HELD_REQUESTS);
             if (!lesson && left.length + alone.length + work.returned.length === 0) return null;
             await appendEvents(root, id, [
                 { e: 'gate', learning: lesson, open: [...left, ...alone].map((r) => r.id) },
@@ -311,7 +314,7 @@ function paused(view: SessionView, input: Record<string, unknown>): boolean {
 
 function keepGoingLine(open: readonly SessionRequest[]): string {
     return (
-        `Still open and waiting for nobody: ${requestList(open)}. Go on with them now; what you can justify, decide yourself. ` +
+        `Still open and waiting for nobody: ${requestList(open, 0, HELD_REQUESTS)}. Go on with them now; what you can justify, decide yourself. ` +
         'Done or replaced: close it (done). Only the operator can answer: wait:["r3: question"], and go on with the others. ' +
         'Another session has to do its part first: wait:["r3: session <name>: what it owes"]. ' +
         'The operator asked you to stop or pause: say so in one line and stop. This is asked once per request.'
@@ -336,7 +339,7 @@ function returnedLine(returned: readonly Returned[]): string {
 
 function aloneLine(alone: readonly SessionRequest[]): string {
     return (
-        `Agents are at work, but nobody is on: ${requestList(alone)}. For each one: start an agent, or give it to one that fits; ` +
+        `Agents are at work, but nobody is on: ${requestList(alone, 0, HELD_REQUESTS)}. For each one: start an agent, or give it to one that fits; ` +
         'the id at the start of its description ("r3: …"), or add:["r3: agent <name> does …"], tells who has it. ' +
         'Delivered or replaced: close it. Has to wait: add:["r3: after what"], and tell the operator so. This is asked once per request.'
     );
@@ -370,11 +373,15 @@ function fairShare(texts: readonly string[], total: number): number {
  * `r3 "…"; r4 "…" (+2 more)`, oldest first. A long list shows the newest, and of the
  * others the next few at each turn: with fixed ends, one in the middle was never named.
  */
-export function requestList(requests: readonly SessionRequest[], turn = 0): string {
+export function requestList(
+    requests: readonly SessionRequest[],
+    turn = 0,
+    limit = LISTED_REQUESTS
+): string {
     const older = requests.slice(0, LISTED_OLDEST - LISTED_REQUESTS);
     const from = (turn * LISTED_OLDEST) % Math.max(1, older.length);
     const listed =
-        requests.length > LISTED_REQUESTS
+        requests.length > limit
             ? [
                   ...[...older, ...older].slice(from, from + LISTED_OLDEST),
                   ...requests.slice(LISTED_OLDEST - LISTED_REQUESTS),

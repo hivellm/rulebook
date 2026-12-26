@@ -1000,6 +1000,15 @@ describe('the way the operator works', () => {
         vi.useRealTimers();
     });
 
+    it('names every request it counts as asked for', async () => {
+        const add = Array.from({ length: 14 }, (_, i) => `part ${i + 1}`);
+        await checkpoint(ROOT, { session: A, add });
+        const held = (await stop(A, 'ok'))!;
+        for (const text of add.slice(0, 12)) expect(held).toContain(`"${text}"`);
+        expect(await stop(A, 'ok')).toMatch(/nobody: r13 "part 13"; r14 "part 14"\./);
+        expect(await stop(A, 'ok')).toBeNull();
+    });
+
     it('holds a turn once for each open request that waits for nobody', async () => {
         await prompt(A, 'port the parser');
         await checkpoint(ROOT, {
