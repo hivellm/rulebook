@@ -226,6 +226,23 @@ rulebook changelog release 1.4.0 # Fragments → "## [1.4.0] - <today>" in CHANG
 
 See the [changelog fragments guide](docs/guides/changelog-fragments.md).
 
+### Session journal (v8)
+
+Small Claude Code hooks record every prompt, subagent and turn in
+`.rulebook/sessions/` (local, git-ignored, flushed to disk at each event).
+Requests that overlap stay open, and the agent is reminded of them until each one
+is closed. A new session is told what other sessions left unfinished; say
+"continue" and it takes the work over, also after a crash, a power cut or a
+change of account. The hooks never block and do not run on tool calls.
+
+```bash
+rulebook session list        # sessions with their open requests
+rulebook session show <id>   # what was asked, done and left open
+```
+
+Off with `"sessions": {"journal": false}`. Guide:
+[Session Journal](docs/guides/session-journal.md).
+
 ### Knowledge, decisions & learnings
 
 Lightweight, file-based project memory — plain markdown, searchable, committed with your repo.
@@ -442,7 +459,7 @@ See [MCP Server Setup](docs/guides/MCP_SERVER_SETUP.md) for the fast path.
 |------|---------|
 | `rulebook_task` | create · list · show · update · archive (`tailWaiver`) · validate · delete |
 | `rulebook_memory` | knowledge / learnings / decisions × add · list · show · update · promote |
-| `rulebook_session` | start (plans + tasks + learnings in ONE call) · end (rotating history) |
+| `rulebook_session` | start (plans + tasks + learnings + unfinished sessions in ONE call) · checkpoint · resume · end (rotating history) |
 | `rulebook_skill` | list · show · search · enable · disable · validate |
 | `rulebook_rules` | list project rules |
 | `rulebook_gate` | `{prompt, notes?}` → Jev `routing` for the prompt (advisory; see [TypeSafe](#typesafe-jev-integration--on-by-default)) |
@@ -517,7 +534,7 @@ All config lives in `.rulebook/rulebook.json`:
 
 ```json
 {
-  "version": "7.7.0",
+  "version": "8.0.0",
   "mode": "full",
   "orchestration": "judgment",
   "tasks": { "backend": "files", "team": { "enabled": false } },
@@ -566,6 +583,7 @@ Full documentation in [`/docs`](docs/):
 - [Best Practices](docs/guides/BEST_PRACTICES.md)
 - [Team Mode](docs/guides/team-mode.md) — per-developer tasks when several people share a repo (7.6+)
 - [Changelog Fragments](docs/guides/changelog-fragments.md) — one file per change instead of shared CHANGELOG.md edits (7.7+)
+- [Session Journal](docs/guides/session-journal.md) — nothing asked is lost across sessions, windows or a crash (8.0+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.
 

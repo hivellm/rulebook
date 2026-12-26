@@ -74,6 +74,12 @@ is the failure mode this section prevents.
    in `rulebook_session start`, `rulebook_task {action:"questions"}` and
    `STATE.md` — check them before starting new work.
 
+## Sessions
+
+What was asked, which agents ran and what is open is kept per session in
+`.rulebook/sessions/` (local, not committed). A task says what the work is; the
+journal says where a session stopped. See `orchestration.md` section 8.
+
 ## Recurring requests become skills
 
 Context is limited and sessions rotate, so a procedure worked out once is lost

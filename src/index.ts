@@ -454,6 +454,28 @@ teamCommand
         process.exitCode = await teamStatusCommand(options);
     });
 
+// Session journal (v8): what each agent session was asked, did and left open.
+const sessionCommand = program
+    .command('session')
+    .description('Session journal: what each agent session was asked and left open');
+
+sessionCommand
+    .command('list')
+    .description('Recent sessions, newest first, with their open requests')
+    .option('--all', 'Include sessions older than 14 days')
+    .action(async (options: { all?: boolean }) => {
+        const { sessionListCommand } = await import('./cli/commands/session.js');
+        process.exitCode = await sessionListCommand(options);
+    });
+
+sessionCommand
+    .command('show <id>')
+    .description('Requests, agents and checkpoints of one session (id or prefix)')
+    .action(async (id: string) => {
+        const { sessionShowCommand } = await import('./cli/commands/session.js');
+        process.exitCode = await sessionShowCommand(id);
+    });
+
 // Changelog fragments (v7.7, issue #33): one file per change, collected at
 // release, so parallel branches never edit the same CHANGELOG.md lines.
 const changelogCommand = program

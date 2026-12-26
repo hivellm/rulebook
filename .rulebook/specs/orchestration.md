@@ -194,7 +194,12 @@ archive.
 
 Close-out follows the release, not each task:
 
-- **CHANGELOG** — per PR or release, for user-visible changes. Not per task.
+- **Changelog** — per PR, for user-visible changes: one fragment file in
+  `.rulebook/changes/` (`rulebook changelog add --type <added|changed|
+  deprecated|removed|fixed|security> --message "..."`). Never edit
+  `CHANGELOG.md` directly: parallel branches conflict there. At release,
+  `rulebook changelog release <version>` collects the fragments into a new
+  section and deletes them. Not per task.
 - **Diff review** — once per PR, over the full diff (the `review-fanout`
   workflow when installed). Not per task; per task, the report is the record.
 - **Task archive** — only for tracked multi-session tasks (section 5). Small
@@ -203,4 +208,31 @@ Close-out follows the release, not each task:
   gate (type-check → lint → full suite) runs before a commit batch and before
   push.
 - **Commits** — commit a batch of related work once the full gate is green.
+
+## 8. Session journal
+
+Hooks write `.rulebook/sessions/<session-id>.jsonl`: prompts (as requests `r1`,
+`r2`, …), subagents with their final report, the last message of each turn. Each
+event is on disk before work goes on. The hooks never block; what they cannot
+know is yours to record with `rulebook_session`.
+
+- **Closing.** A lone prompt closes when its turn ends with no agent running.
+  Requests that overlap (a prompt sent while another is in progress, or while
+  agents run) stay open and come back as "Still open from before" on each prompt
+  until `checkpoint` closes them: `done:["r3: outcome"]`. A dropped request is
+  closed too, with the reason.
+- **Splitting.** A prompt with several requests: `checkpoint` with one `add`
+  entry each, before starting. The same for anything you leave for later.
+- **Parallel work.** Register what each agent does before dispatching:
+  `rulebook_task` for multi-phase work, an `add` entry otherwise. On hand-back,
+  close it with the outcome and put decisions and the next step in `summary`.
+  The journal keeps the agent's report, not your conclusions.
+- **Continuing.** At session start, unfinished sessions of this project are
+  listed. When the operator says to continue one: `resume` with its id moves its
+  open work here and returns its checkpoints, agent reports, last message and
+  transcript path. The disk wins over the journal: check `git status` and the
+  files first, and re-dispatch interrupted agents only for what is missing.
+- **Other windows.** A session listed as active is still open elsewhere. Do not
+  repeat its work or edit the files it is changing; resume it only when the
+  operator says that window is abandoned.
 <!-- ORCHESTRATION:END -->

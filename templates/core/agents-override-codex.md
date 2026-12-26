@@ -20,6 +20,7 @@ comment only hides this block from Claude Code.
 <!-- /orchestration -->
 - Multi-session work: rulebook tasks (`rulebook_task` MCP or `rulebook task`).
   Changelog: a `rulebook changelog add` fragment, never CHANGELOG.md edits.
+- Record requests and next step: `rulebook_session` checkpoint; continue: resume.
 - Rulebook's `.claude/hooks` guards don't run in Codex (project hooks need Codex
   trust and Codex tool names): these rules are the guard here.
 RULEBOOK-CODEX:END -->

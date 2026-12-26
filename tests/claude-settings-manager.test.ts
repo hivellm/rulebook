@@ -20,6 +20,7 @@ import {
     TOOL_GATE_SCRIPTS,
     type HookMainTarget,
 } from '../src/core/claude/claude-settings-manager';
+import { SESSION_HOOK_EVENTS } from '../src/core/sessions/session-hook';
 import type { RulebookConfig } from '../src/types';
 
 const V7_DESIRE = { taskScaffoldingGuard: true, fullAutonomyPermissions: true };
@@ -28,6 +29,7 @@ const HOOK_MAIN: HookMainTarget = {
     arg: '${CLAUDE_PROJECT_DIR}/node_modules/@hivehub/rulebook/dist/cli/hook-main.js',
     path: '/unused',
     source: 'project',
+    sessions: true,
 };
 
 describe('claude-settings-manager (v7)', () => {
@@ -92,6 +94,43 @@ describe('claude-settings-manager (v7)', () => {
                 (h: { matcher?: string }) => h.matcher === 'Agent'
             );
             expect(agentMatchers).toHaveLength(0);
+        });
+
+        it('installs the session journal on request, once, and removes it when off', async () => {
+            const on = { ...V7_DESIRE, sessionJournal: true, hookMain: HOOK_MAIN };
+            await applyClaudeSettings(projectRoot, on);
+            await applyClaudeSettings(projectRoot, on);
+            const read = async () =>
+                JSON.parse(await fs.readFile(getClaudeSettingsPath(projectRoot), 'utf-8')).hooks;
+            const hooks = await read();
+            for (const event of SESSION_HOOK_EVENTS) {
+                expect(hooks[event], event).toEqual([
+                    {
+                        hooks: [
+                            {
+                                type: 'command',
+                                command: 'node',
+                                args: [HOOK_MAIN.arg, 'session'],
+                                timeout: 10,
+                            },
+                        ],
+                    },
+                ]);
+            }
+            await applyClaudeSettings(projectRoot, V7_DESIRE);
+            expect(Object.keys(await read())).toEqual(['PreToolUse']);
+        });
+
+        it('says so instead of wiring session hooks an older install would ignore', async () => {
+            const old = { ...HOOK_MAIN, sessions: false };
+            for (const hookMain of [old, null]) {
+                const r = await applyClaudeSettings(projectRoot, {
+                    ...V7_DESIRE,
+                    sessionJournal: true,
+                    hookMain,
+                });
+                expect(r.warnings.join()).toContain('Session journal hooks not installed');
+            }
         });
 
         it('strips every retired v5/v6 hook signature on sync', async () => {
@@ -311,6 +350,7 @@ describe('claude-settings-manager (v7)', () => {
                 arg: '${CLAUDE_PROJECT_DIR}/node_modules/@hivehub/rulebook/dist/cli/hook-main.js',
                 path: file,
                 source: 'project',
+                sessions: false,
             });
             expect(global).not.toHaveBeenCalled();
         });
@@ -335,6 +375,7 @@ describe('claude-settings-manager (v7)', () => {
                 arg: '${CLAUDE_PROJECT_DIR}/dist/cli/hook-main.js',
                 path: file,
                 source: 'self',
+                sessions: false,
             });
         });
 
@@ -346,7 +387,7 @@ describe('claude-settings-manager (v7)', () => {
                     validate: anyValid,
                     globalRoot: async () => globalRoot,
                 })
-            ).toEqual({ arg: file, path: file, source: 'global' });
+            ).toEqual({ arg: file, path: file, source: 'global', sessions: false });
         });
 
         it('skips a candidate that does not load (node <entry> --check fails)', async () => {

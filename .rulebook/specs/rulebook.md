@@ -22,6 +22,24 @@ directories by hand.
 ```
 
 Never create README.md, PROCESS.md, or any other file in a task directory.
+In team mode (below) the task folder is `.rulebook/tasks/<handle>/<task-id>/`;
+to find any task's folder, look under `.rulebook/tasks/**/<task-id>/`.
+
+## Team mode (people sharing one repo — not Claude Code Agent Teams)
+
+Applies only when `.rulebook/rulebook.json` has `tasks.team.enabled: true`.
+
+- Each developer's tasks live in `.rulebook/tasks/<handle>/<task-id>/`. Task
+  ids stay unique project-wide and phase numbers are one shared sequence. The
+  archive stays flat (`.rulebook/archive/<date>-<task-id>/`).
+- `list` shows your tasks. Use `author:"all"` (CLI `--all`) only when the
+  developer asks for everyone's tasks.
+- A write that answers `{error:"author-unknown", suggested, fix}`: ask the
+  developer which handle to use (offer `suggested`), run the `fix` command
+  (`rulebook team whoami --set <handle>`), retry. Never pick a handle silently.
+- Never create a task in another handle's folder. Working on a teammate's task
+  is allowed (the response carries `owner`); moving it is
+  `rulebook task reassign <id> <handle>`.
 
 ## tasks.md rules
 
@@ -53,8 +71,14 @@ is the failure mode this section prevents.
 4. The operator answers with `rulebook_task {action:"answer", taskId,
    questionId, answer}` or `rulebook task answer <id>` (interactive). The task
    returns to `in-progress`; resume the blocked item. Open questions are listed
-   in `rulebook_session start`, `rulebook_task {action:"questions"}`, `STATE.md`
-   and the tasks README — check them before starting new work.
+   in `rulebook_session start`, `rulebook_task {action:"questions"}` and
+   `STATE.md` — check them before starting new work.
+
+## Sessions
+
+What was asked, which agents ran and what is open is kept per session in
+`.rulebook/sessions/` (local, not committed). A task says what the work is; the
+journal says where a session stopped. See `orchestration.md` section 8.
 
 ## Recurring requests become skills
 
@@ -97,6 +121,23 @@ Then <outcome>
 6. `rulebook_task {action:"archive"}` — applies spec deltas to `/.rulebook/specs/`
    and moves the task to `.rulebook/archive/YYYY-MM-DD-<task-id>/`
 
+## Changelog fragments
+
+Never edit `CHANGELOG.md` directly: every branch would edit the same lines.
+Each user-visible change adds one file, `.rulebook/changes/<name>.md`:
+
+```markdown
+---
+type: fixed        # added | changed | deprecated | removed | fixed | security
+breaking: false    # optional
+---
+- **Short title.** What changed for the user.
+```
+
+`rulebook changelog add --type <t> --message "<markdown>"` writes it (name
+defaults to the git branch). At release, `rulebook changelog release <version>`
+collects every fragment into `## [<version>] - <date>` and deletes them.
+
 ## CLI quick reference
 
 ```bash
@@ -104,5 +145,9 @@ rulebook task list | show <id> | validate <id> [--strict]
 rulebook task create <id> --why .. --what .. --item .. [--item ..] [--from <file.json>]
 rulebook task update <id> --status <s> | --progress <n>
 rulebook task archive <id> [--yes]
+rulebook task list [--all] [--author <handle>]   # team mode
+rulebook team whoami [--set <handle>] | status   # team mode
+rulebook changelog add --type <t> [--name <n>] [--breaking] --message ".."
+rulebook changelog preview [--version <v>] | release <version> [--dry-run]
 ```
 <!-- RULEBOOK:END -->

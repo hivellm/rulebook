@@ -1,0 +1,372 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import path from 'path';
+import { z } from 'zod';
+
+/**
+ * Session journal (v8, docs/guides/session-journal.md). The file system is the
+ * module boundary: everything under ROOT lives in memory, so no test writes a
+ * directory anywhere.
+ */
+const { files, ROOT } = vi.hoisted(() => ({
+    files: new Map<string, string>(),
+    ROOT: '/journal-test-project',
+}));
+
+vi.mock('fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('fs')>();
+    const key = (p: unknown): string | null => {
+        const s = String(p).replace(/\\/g, '/');
+        return s.startsWith(ROOT) ? s : null;
+    };
+    const missing = (p: string) => Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' });
+    const under = (dir: string) => [...files.keys()].filter((f) => f.startsWith(`${dir}/`));
+    const memory = {
+        mkdir: async () => undefined,
+        readdir: async (dir: unknown) => {
+            const names = under(key(dir)!).map((f) => path.posix.basename(f));
+            if (names.length === 0) throw missing(String(dir));
+            return names;
+        },
+        readFile: async (p: unknown) => {
+            const content = files.get(key(p)!);
+            if (content === undefined) throw missing(String(p));
+            return content;
+        },
+        stat: async () => ({ mtimeMs: Date.now() }),
+        open: async (p: unknown) => ({
+            write: async (text: string) => {
+                files.set(key(p)!, (files.get(key(p)!) ?? '') + text);
+            },
+            sync: async () => undefined,
+            close: async () => undefined,
+        }),
+    };
+    const promises = { ...actual.promises } as Record<string, unknown>;
+    for (const [name, fake] of Object.entries(memory)) {
+        const real = promises[name] as (...a: unknown[]) => unknown;
+        promises[name] = (...a: unknown[]) =>
+            key(a[0]) ? (fake as (...b: unknown[]) => unknown)(...a) : real(...a);
+    }
+    const existsSync = (p: Parameters<typeof actual.existsSync>[0]) => {
+        const k = key(p);
+        return k ? files.has(k) || under(k).length > 0 : actual.existsSync(p);
+    };
+    return { ...actual, default: { ...actual, existsSync, promises }, existsSync, promises };
+});
+
+import {
+    checkpoint,
+    findSession,
+    foldSession,
+    isUnfinished,
+    listSessions,
+    openRequests,
+    parseEvents,
+    readSession,
+    resumeSession,
+    sessionState,
+    type ProcessProbe,
+} from '../src/core/sessions/journal';
+import { sessionHook, SESSION_HOOK_EVENTS } from '../src/core/sessions/session-hook';
+import { sessionListCommand, sessionShowCommand } from '../src/cli/commands/session';
+import { registerV7Tools } from '../src/mcp/tools/v7-tools';
+import type { ToolContext } from '../src/mcp/tools/context';
+
+const A = 'aaaaaaaa-1111';
+const B = 'bbbbbbbb-2222';
+const LIVE_PID = process.pid;
+/** No process has this id: signalling it fails with ESRCH (or is rejected). */
+const DEAD_PID = 2 ** 30;
+
+const journalFile = (id: string) => `${ROOT}/.rulebook/sessions/${id}.jsonl`;
+
+/** Fire one hook event; returns the additionalContext, or null. */
+async function fire(
+    event: string,
+    session: string,
+    fields: Record<string, unknown> = {},
+    options: { pid?: number; config?: object } = {}
+): Promise<string | null> {
+    const out = (await sessionHook(
+        { hook_event_name: event, session_id: session, ...fields },
+        { projectRoot: ROOT, config: options.config ?? null, pid: options.pid ?? LIVE_PID }
+    )) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } } | null;
+    if (out) expect(out.hookSpecificOutput.hookEventName).toBe(event);
+    return out?.hookSpecificOutput.additionalContext ?? null;
+}
+
+const prompt = (session: string, text: string) =>
+    fire('UserPromptSubmit', session, { prompt: text });
+const stop = (session: string, text = 'done', tasks: unknown[] = []) =>
+    fire('Stop', session, { last_assistant_message: text, background_tasks: tasks });
+const openTexts = async (session: string) =>
+    openRequests((await readSession(ROOT, session))!).map((r) => r.text);
+
+beforeEach(() => {
+    files.clear();
+    files.set(`${ROOT}/.rulebook/rulebook.json`, '{}');
+});
+
+describe('requests', () => {
+    it('one prompt per turn closes by itself and adds no context', async () => {
+        await fire('SessionStart', A, { source: 'startup' });
+        expect(await prompt(A, 'which version is this?')).toBeNull();
+        expect(await openTexts(A)).toEqual(['which version is this?']);
+        await stop(A, 'It is 8.0.0.');
+        const view = (await readSession(ROOT, A))!;
+        expect(view.requests[0]).toMatchObject({ id: 'r1', open: false, outcome: 'It is 8.0.0.' });
+        expect(await prompt(A, 'thanks')).toBeNull();
+    });
+
+    it('prompts that pile up in one turn stay open and are recalled until closed', async () => {
+        await fire('SessionStart', A, { source: 'startup' });
+        await prompt(A, 'fix the login');
+        const second = await prompt(A, 'also update the docs');
+        expect(second).toContain('this prompt is r2');
+        expect(second).toContain('r1 "fix the login"');
+        await stop(A);
+        expect(await openTexts(A)).toEqual(['fix the login', 'also update the docs']);
+
+        const third = await prompt(A, 'and release it');
+        expect(third).toContain('r1 "fix the login"; r2 "also update the docs"');
+
+        await checkpoint(ROOT, { session: 'aaaaaaaa', done: ['r1: fixed in abc123', 'r2'] });
+        const view = (await readSession(ROOT, A))!;
+        expect(view.requests[0].outcome).toBe('fixed in abc123');
+        expect(openRequests(view).map((r) => r.id)).toEqual(['r3']);
+    });
+
+    it('a request stays open while its background agent runs, then closes', async () => {
+        await fire('SessionStart', A, { source: 'startup' });
+        await prompt(A, 'refactor in parallel');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'implementer' });
+        await stop(A, 'agent started', [{ id: 'ag1', agent_type: 'implementer' }]);
+        expect(await openTexts(A)).toEqual(['refactor in parallel']);
+        expect(await prompt(A, '<task-notification>x</task-notification>')).toBeNull();
+
+        await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message: '3 files done' });
+        await stop(A, 'all merged');
+        const view = (await readSession(ROOT, A))!;
+        expect(view.agents[0]).toMatchObject({ status: 'done', result: '3 files done' });
+        expect(openRequests(view)).toEqual([]);
+        expect(view.requests).toHaveLength(1); // the notification is not a request
+    });
+
+    it('names running agents on the next prompt', async () => {
+        await prompt(A, 'go');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'researcher' });
+        expect(await prompt(A, 'how is it going?')).toContain('Agents running: researcher.');
+    });
+
+    it('an agent stopped without an event is settled by the end of the turn', async () => {
+        await prompt(A, 'go');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'researcher' });
+        // Unknown ids prove nothing about ag1; an empty list does.
+        await stop(A, 'x', [{ id: 'other-scheme', agent_type: 'researcher' }]);
+        expect((await readSession(ROOT, A))!.agents[0].status).toBe('running');
+        await stop(A, 'x', [{ id: 'shell1', type: 'shell' }]);
+        expect((await readSession(ROOT, A))!.agents[0].status).toBe('done');
+    });
+
+    it('never stores a credential', async () => {
+        await prompt(A, 'use API_KEY=supersecretvalue to deploy');
+        expect(files.get(journalFile(A))).not.toContain('supersecretvalue');
+    });
+});
+
+describe('crash safety', () => {
+    it('a line torn by a power cut loses only itself', async () => {
+        await prompt(A, 'first');
+        files.set(journalFile(A), files.get(journalFile(A))! + '\n{"t":"2026-01-01T00:0');
+        await prompt(A, 'second');
+        const view = (await readSession(ROOT, A))!;
+        expect(view.requests.map((r) => r.text)).toEqual(['first', 'second']);
+    });
+
+    it('ignores foreign lines', () => {
+        expect(parseEvents('null\n42\n\u0000\u0000\n{"x":1}\n')).toEqual([]);
+        expect(foldSession('x', [])).toBeNull();
+    });
+
+    it('tells an active, an ended and an interrupted session apart', async () => {
+        await fire('SessionStart', A, { source: 'startup' }, { pid: 42 });
+        const view = (await readSession(ROOT, A))!;
+        const last = Date.parse(view.lastAt);
+        const probe = (over: Partial<ProcessProbe>): ProcessProbe => ({
+            isAlive: () => true,
+            bootTime: last - 1000,
+            now: last + 1000,
+            ...over,
+        });
+        expect(sessionState(view, probe({}))).toBe('active');
+        expect(sessionState(view, probe({ isAlive: () => false }))).toBe('interrupted');
+        // After a reboot the pid may belong to someone else.
+        expect(sessionState(view, probe({ bootTime: last + 500 }))).toBe('interrupted');
+        await fire('SessionEnd', A, { reason: 'clear' });
+        expect(sessionState((await readSession(ROOT, A))!, probe({}))).toBe('ended');
+    });
+
+    it('a session reopened after a crash marks its agents lost and lists what is open', async () => {
+        await fire('SessionStart', A, { source: 'startup' });
+        await prompt(A, 'migrate the db');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'implementer' });
+        const text = await fire('SessionStart', A, { source: 'resume' });
+        expect(text).toContain('Open in this session: r1 "migrate the db"');
+        expect(text).toContain('Agents without a recorded result: implementer');
+    });
+
+    it('compaction keeps the agents running and restores the last checkpoint', async () => {
+        await prompt(A, 'migrate the db');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'implementer' });
+        await checkpoint(ROOT, { session: A, note: 'tables done; next: indexes' });
+        const text = await fire('SessionStart', A, { source: 'compact' });
+        expect(text).toContain('Last checkpoint: tables done; next: indexes');
+        expect((await readSession(ROOT, A))!.agents[0].status).toBe('running');
+    });
+});
+
+describe('continuing in another session', () => {
+    async function interrupted() {
+        await fire('SessionStart', A, { source: 'startup' }, { pid: DEAD_PID });
+        await prompt(A, 'port the parser');
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'tester' });
+        await checkpoint(ROOT, { session: A, add: ['write the guide'], note: 'lexer done' });
+    }
+
+    it('a new session is told what was left; resume moves it and the old one goes quiet', async () => {
+        await interrupted();
+        const text = await fire('SessionStart', B, { source: 'startup' });
+        expect(text).toContain('"aaaaaaaa" (interrupted');
+        expect(text).toContain('port the parser');
+        expect(text).toContain('checkpoint: lexer done');
+        expect(text).toContain('from:"<id>"');
+
+        const r = await resumeSession(ROOT, { session: 'bbbbbbbb', from: 'aaaaaaaa' });
+        expect(r.state).toBe('interrupted');
+        expect(await openTexts(B)).toEqual([
+            'port the parser',
+            'write the guide',
+            'Interrupted agent — tester',
+        ]);
+        expect(r.session.requests[0].from).toBe('aaaaaaaa/r1');
+        expect(r.session.notes[0].text).toBe('From session aaaaaaaa: lexer done');
+
+        const old = (await readSession(ROOT, A))!;
+        expect(isUnfinished(old, 'interrupted')).toBe(false);
+        await expect(resumeSession(ROOT, { session: 'third', from: A })).rejects.toThrow(
+            /nothing open; it was continued in session bbbbbbbb/
+        );
+    });
+
+    it('requests taken over are not closed by the end of a turn', async () => {
+        await interrupted();
+        await resumeSession(ROOT, { session: B, from: A });
+        await prompt(B, 'continue');
+        await stop(B, 'ok');
+        expect(await openTexts(B)).toHaveLength(3);
+    });
+
+    it('a finished session is not offered', async () => {
+        await fire('SessionStart', A, { source: 'startup' }, { pid: DEAD_PID });
+        await prompt(A, 'hello');
+        await stop(A);
+        expect(await fire('SessionStart', B, { source: 'startup' })).not.toContain('Unfinished');
+    });
+
+    it('refuses itself, an unknown session and an ambiguous prefix', async () => {
+        await interrupted();
+        await expect(resumeSession(ROOT, { session: A, from: A })).rejects.toThrow(/itself/);
+        await expect(resumeSession(ROOT, { session: B, from: 'zzz' })).rejects.toThrow(/not found/);
+        await prompt('aaaaaaaa-9999', 'x');
+        await expect(findSession(ROOT, 'aaaaaaaa')).rejects.toThrow(/ambiguous/);
+    });
+});
+
+describe('checkpoint', () => {
+    it('starts a journal under any label, for tools without hooks', async () => {
+        const view = await checkpoint(ROOT, { session: 'codex main', add: ['do x'] });
+        expect(view.id).toBe('codex-main');
+        expect((await listSessions(ROOT))[0].state).toBe('active');
+    });
+
+    it('refuses an unknown request, an empty call and a label with no usable character', async () => {
+        await prompt(A, 'x');
+        await expect(checkpoint(ROOT, { session: A, done: ['r9'] })).rejects.toThrow(/open: r1/);
+        await expect(checkpoint(ROOT, { session: 'typo', done: ['r1'] })).rejects.toThrow(
+            /unknown/
+        );
+        expect(files.has(journalFile('typo'))).toBe(false);
+        await expect(checkpoint(ROOT, { session: A })).rejects.toThrow(/requires/);
+        await expect(checkpoint(ROOT, { session: '../..', add: ['x'] })).rejects.toThrow(/empty/);
+    });
+});
+
+describe('when it stays out of the way', () => {
+    it('writes nothing when turned off, without .rulebook/, or for a subagent prompt', async () => {
+        const off = { config: { sessions: { journal: false } } };
+        await fire('UserPromptSubmit', A, { prompt: 'x' }, off);
+        await fire('UserPromptSubmit', A, { prompt: 'x', agent_id: 'ag1' });
+        expect(files.has(journalFile(A))).toBe(false);
+        files.clear();
+        await prompt(A, 'x');
+        expect(files.size).toBe(0);
+    });
+
+    it('is installed on no per-tool event and never answers with a decision', async () => {
+        expect(SESSION_HOOK_EVENTS.filter((e) => e.includes('ToolUse'))).toEqual([]);
+        for (const event of SESSION_HOOK_EVENTS) {
+            const out = await sessionHook(
+                { hook_event_name: event, session_id: A, prompt: 'x', agent_id: '' },
+                { projectRoot: ROOT, config: null }
+            );
+            expect(Object.keys(out ?? {}).filter((k) => k !== 'hookSpecificOutput')).toEqual([]);
+        }
+    });
+});
+
+describe('rulebook_session and rulebook session', () => {
+    type Handler = (args: object) => Promise<{ content: Array<{ text: string }> }>;
+    async function tool(args: object) {
+        const handlers = new Map<string, Handler>();
+        registerV7Tools(
+            { registerTool: (n: string, _c: unknown, h: Handler) => handlers.set(n, h) } as never,
+            {
+                projectRoot: ROOT,
+                workspaceManager: null,
+                projectIdSchema: z.string().optional(),
+                getTaskMgr: async () => ({ listTasks: async () => [] }),
+            } as unknown as ToolContext
+        );
+        return JSON.parse((await handlers.get('rulebook_session')!(args)).content[0].text);
+    }
+
+    it('start lists unfinished work, checkpoint and resume move it along', async () => {
+        await fire('SessionStart', A, { source: 'startup' }, { pid: DEAD_PID });
+        await prompt(A, 'port the parser');
+        const start = await tool({ action: 'start' });
+        expect(start.unfinishedSessions).toEqual([
+            expect.objectContaining({ id: A, state: 'interrupted', open: 'r1 "port the parser"' }),
+        ]);
+        const resumed = await tool({ action: 'resume', session: B, from: 'aaaaaaaa' });
+        expect(resumed).toMatchObject({ success: true, open: [{ id: 'r1' }] });
+        const closed = await tool({ action: 'checkpoint', session: B, done: ['r1: ported'] });
+        expect(closed).toMatchObject({ success: true, session: B, open: [] });
+        expect((await tool({ action: 'start' })).unfinishedSessions).toBeUndefined();
+    });
+
+    it('says what is missing', async () => {
+        expect((await tool({ action: 'checkpoint' })).error).toContain('requires session');
+        expect((await tool({ action: 'resume', session: B })).error).toContain('requires from');
+    });
+
+    it('the CLI lists and shows a session', async () => {
+        await prompt(A, 'port the parser');
+        const lines: string[] = [];
+        const deps = { projectRoot: ROOT, log: (l: string) => void lines.push(l) };
+        expect(await sessionListCommand({}, deps)).toBe(0);
+        expect(await sessionShowCommand('aaaa', deps)).toBe(0);
+        expect(lines.join('\n')).toContain('1 request(s), 1 open');
+        expect(lines.join('\n')).toContain('[ ] r1  port the parser');
+        expect(await sessionShowCommand('nope', deps)).toBe(1);
+    });
+});

@@ -38,14 +38,21 @@ never `rm -rf` a worktree, never delete or move a `.git`.
 
 ## Orchestration
 Do small, local work yourself (files in context, ~3 or fewer to change). Delegate 2+ independent parts with disjoint files (in parallel), broad exploration, long work, or past ~150k context — for context and parallelism, not speed; a spawn costs ~20–40k tokens. Brief fully (files, decisions); ask back outcome, files changed, checks run, open risks. Prefer narrow agents to general-purpose; one progress line per dispatch and hand-back. Model per call: Fable 5.1 architecture, hard bugs, review; Opus 5.5 edits, tests, docs; Haiku 4.5 research.
-CHANGELOG per PR/release, not per task. See `.rulebook/specs/orchestration.md`.
+Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits. See `.rulebook/specs/orchestration.md`.
+
+## Session continuity
+Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line:
+- Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each. Multi-phase work also gets a `rulebook_task`.
+- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step).
+- Told that requests are open? Finish or close them; the operator never has to repeat one.
+- Unfinished session and the operator says continue: `resume`, check the disk, go on. No handoff files.
 
 ## Rulebook (on demand — no ceremony for small fixes)
 - Multi-session or multi-phase work: track via the `rulebook` MCP (`rulebook_task`).
   Checklist order = dependencies; independent items may run in parallel.
 - Undecidable choice? `rulebook_task {action:"ask"}`, show the form. Same request
   again? Capture a learning under one title; at 2+ promote it to a skill.
-- Optional: `rulebook_session` (context), `rulebook_memory` (learnings).
+- Optional: `rulebook_session` start (context), `rulebook_memory` (learnings).
 - Read a `.rulebook/specs/` spec when work touches its area.
 - Analyses: `docs/analysis/<slug>/`, numbered files, one theme each.
 - `/compact <focus>` at a task boundary (~60% context); after an archive

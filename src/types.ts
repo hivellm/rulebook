@@ -260,6 +260,11 @@ export interface RulebookConfig {
             cacheTtlMs?: number; // default 900000 (15 min), clamped 0–86400000
         };
     };
+    // Session journal (v8): hooks record prompts, agents and turns in
+    // .rulebook/sessions/ (local, git-ignored) so work survives a crash or a new session.
+    sessions?: {
+        journal?: boolean; // default true; false + `rulebook update` removes the hooks
+    };
     // Claude Code permissions (v7.5). Until 7.4 the PreToolUse guards answered
     // "allow" on every passing call, auto-approving Bash/Edit/Write; that is now
     // explicit `permissions.allow` rules written while autoApprove is true.

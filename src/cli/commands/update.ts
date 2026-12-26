@@ -90,6 +90,7 @@ const RULEBOOK_CONFIG_KEYS = {
     tasks: true,
     integrations: true,
     gate: true,
+    sessions: true,
     permissions: true,
     mcp: true,
     multiAgent: true,
@@ -589,7 +590,8 @@ export async function updateSingleProject(
         // tool gate (PreToolUse) under gate.toolHook.enabled. v7.5: OS
         // scheduling as permissions.deny rules, and the Bash/Edit/Write
         // auto-approval the guards used to grant asked once and recorded
-        // (permissions.autoApprove; --yes or no TTY keeps it). Every retired
+        // (permissions.autoApprove; --yes or no TTY keeps it). v8: the session
+        // journal hooks unless sessions.journal is false. Every retired
         // v5/v6 hook entry is stripped on sync (LEGACY_SIGNATURES).
         const ask =
             !options.yes && process.stdin.isTTY
@@ -616,6 +618,7 @@ export async function updateSingleProject(
             osSchedulingGuard: true,
             jevPromptGate: options.typesafe !== false && promptHook.enabled,
             jevPromptGateDeadlineMs: promptHook.deadlineMs,
+            sessionJournal: rulebookCfg?.sessions?.journal !== false,
             jevToolGate:
                 options.typesafe !== false && toolHook.enabled
                     ? {

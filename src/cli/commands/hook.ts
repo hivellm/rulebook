@@ -13,6 +13,7 @@ import {
     resolveScopeConfig,
 } from '../../core/typesafe/prompt-hook.js';
 import { runToolGate } from '../../core/typesafe/tool-gate.js';
+import { sessionHook } from '../../core/sessions/session-hook.js';
 
 /**
  * `rulebook hook <event>` — entry point for the Claude Code hooks rulebook
@@ -23,12 +24,13 @@ import { runToolGate } from '../../core/typesafe/tool-gate.js';
  * disabled or unavailable gate, or any thrown error produce no output, so the
  * prompt (or tool call) goes through unchanged.
  *
- * Events: `prompt-gate` (UserPromptSubmit), `tool-gate` (PreToolUse). New events add a handler to
+ * Events: `prompt-gate` (UserPromptSubmit), `tool-gate` (PreToolUse), `session` (v8, the
+ * session journal; every event in SESSION_HOOK_EVENTS). New events add a handler to
  * HOOK_HANDLERS; stdin parsing, project-root and config resolution, output
  * and fail-open handling are shared.
  */
 
-export const HOOK_EVENTS = ['prompt-gate', 'tool-gate'] as const;
+export const HOOK_EVENTS = ['prompt-gate', 'tool-gate', 'session'] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
 
 /** The Claude Code hook payload: common fields plus event-specific ones. */
@@ -170,6 +172,7 @@ async function toolGate(input: HookInput, ctx: HookContext): Promise<object | nu
 const HOOK_HANDLERS: Record<HookEvent, HookHandler> = {
     'prompt-gate': promptGate,
     'tool-gate': toolGate,
+    session: sessionHook,
 };
 
 function isHookEvent(event: string): event is HookEvent {

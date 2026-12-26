@@ -44,12 +44,19 @@ Main session never does the work itself (own edits: changelog fragments, commits
 <!-- /orchestration -->
 Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits. See `.rulebook/specs/orchestration.md`.
 
+## Session continuity
+Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line:
+- Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each. Multi-phase work also gets a `rulebook_task`.
+- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step).
+- Told that requests are open? Finish or close them; the operator never has to repeat one.
+- Unfinished session and the operator says continue: `resume`, check the disk, go on. No handoff files.
+
 ## Rulebook (on demand — no ceremony for small fixes)
 - TASK_TRACKING_LINE
   Checklist order = dependencies; independent items may run in parallel.
 - Undecidable choice? `rulebook_task {action:"ask"}`, show the form. Same request
   again? Capture a learning under one title; at 2+ promote it to a skill.
-- Optional: `rulebook_session` (context), `rulebook_memory` (learnings).
+- Optional: `rulebook_session` start (context), `rulebook_memory` (learnings).
 - Read a `.rulebook/specs/` spec when work touches its area.
 - Analyses: `docs/analysis/<slug>/`, numbered files, one theme each.
 - `/compact <focus>` at a task boundary (~60% context); after an archive

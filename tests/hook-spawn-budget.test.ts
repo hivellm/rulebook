@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { isRulebookHook } from '../src/core/claude/claude-settings-manager';
+import { SESSION_HOOK_EVENTS } from '../src/core/sessions/session-hook';
 
 const execFileAsync = promisify(execFile);
 
@@ -15,8 +16,10 @@ const execFileAsync = promisify(execFile);
  * every matching PreToolUse entry unless the handler carries an `if` rule that
  * the call does not match, and for every UserPromptSubmit entry on every
  * prompt. So in a project the real CLI generated, every rulebook PreToolUse
- * handler must carry an `if` filter, and no rulebook UserPromptSubmit entry may
- * exist unless gate.promptHook.enabled is true.
+ * handler must carry an `if` filter, and the Jev UserPromptSubmit entry may
+ * exist only when gate.promptHook.enabled is true. v8 adds the session journal
+ * hooks to the default install (when a v8 rulebook is installed to run them): one
+ * short local spawn per prompt, turn and subagent, none per tool call.
  *
  * Runs the built CLI (`npm run build` first; skipped without dist/) in a temp
  * project with a temp HOME where Claude Code and the TypeSafe plugin look
@@ -98,10 +101,13 @@ describe.skipIf(!existsSync(CLI))('hot-path hook budget (C7)', () => {
         const handlers = await rulebookHandlers();
         expect(handlers.length).toBeGreaterThan(0); // the task-scaffolding guard
         for (const [event, h] of handlers) {
+            if (h.args?.[1] === 'session') {
+                expect(SESSION_HOOK_EVENTS).toContain(event);
+                continue;
+            }
             expect(event, h.command).toBe('PreToolUse');
             expect(h.if, `${event} ${h.command} has no if filter`).toBeTruthy();
         }
-        expect((await hooks()).UserPromptSubmit).toBeUndefined();
         expect((await readConfig()).gate).toBeUndefined();
         // The scripts only the opt-in tool gate runs are not installed.
         expect(await fs.readdir(path.join(project, '.claude', 'hooks'))).toEqual([
@@ -122,7 +128,12 @@ describe.skipIf(!existsSync(CLI))('hot-path hook budget (C7)', () => {
 
         for (let run = 0; run < 2; run++) {
             await rulebook('update', '--yes');
-            const prompt = (await rulebookHandlers()).filter(([e]) => e === 'UserPromptSubmit');
+            const handlers = await rulebookHandlers();
+            const session = handlers.filter(([, h]) => h.args?.[1] === 'session');
+            expect(session.map(([e]) => e).sort()).toEqual([...SESSION_HOOK_EVENTS].sort());
+            const prompt = handlers.filter(
+                ([e, h]) => e === 'UserPromptSubmit' && h.args?.[1] !== 'session'
+            );
             expect(prompt, `update #${run + 1}`).toHaveLength(1);
             expect(prompt[0][1].command).toBe('node');
             expect(prompt[0][1].args?.[1]).toBe('prompt-gate');

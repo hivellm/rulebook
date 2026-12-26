@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.0.0] - 2026-12-26
+
+### Added
+
+- **Session journal.** Claude Code hooks record every prompt (as a request `r1`, `r2`, …), subagent and turn in `.rulebook/sessions/<session-id>.jsonl`: one append-only file per session, flushed to disk at each event, git-ignored. Overlapping requests stay open and are recalled on every prompt until closed; a lone prompt closes with its turn. The hooks never block and do not run on tool calls. Guide: `docs/guides/session-journal.md`.
+- **Continue any session from another.** A new session is told what others left unfinished (crash, power cut, `/clear`, change of account); `rulebook_session {action:"resume", session, from}` moves the open work over with its checkpoints, agent reports and transcript path. `{action:"checkpoint", session, add?, done?, summary?}` records progress; `start` lists `unfinishedSessions`.
+- **`rulebook session list [--all]` and `rulebook session show <id>`.**
+
+### Changed
+
+- **BREAKING:** **`rulebook init` and `rulebook update` install the session journal hooks by default** (`SessionStart`, `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd`). Prompt and answer text is stored locally, with common credential shapes masked. Turn it off with `"sessions": {"journal": false}` in `.rulebook/rulebook.json` and run `rulebook update`. The hooks need `@hivehub/rulebook` 8.0.0 or later installed in the project or globally; otherwise `update` warns and skips them.
+- Generated CLAUDE.md gains a Session continuity section, and `orchestration.md` a section 8. Always-on context: Claude Code 1,203 → 1,371 tokens, AGENTS.md 828 → 874; MCP schema 6,190 → 6,663 bytes.
+
 ## [7.7.0] - 2026-12-08
 
 ### Added

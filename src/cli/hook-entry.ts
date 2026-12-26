@@ -74,7 +74,7 @@ export function warnOncePerSession(
     log(
         JSON.stringify({
             systemMessage:
-                `rulebook: ${reason}, so the Jev gate hook is off for this session. ` +
+                `rulebook: ${reason}, so its hooks (session journal, Jev gate) are off for this session. ` +
                 'Install @hivehub/rulebook (npm i -D @hivehub/rulebook, or globally), then run rulebook update.',
         })
     );

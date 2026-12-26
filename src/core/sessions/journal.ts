@@ -1,0 +1,488 @@
+import { existsSync, promises as fs } from 'fs';
+import os from 'os';
+import path from 'path';
+import { randomUUID } from 'crypto';
+import { redactSecrets } from '../typesafe/client.js';
+
+/**
+ * Session journal (v8): `.rulebook/sessions/<session-id>.jsonl`, one
+ * append-only file per agent session, so parallel sessions never write the
+ * same file. Hooks write it (session-hook.ts), not the model's memory; the
+ * model only closes requests and adds state through `rulebook_session`.
+ *
+ * Built to survive a power cut: every event is one line, flushed to disk
+ * before the call returns, and starts with a newline so a line torn by a crash
+ * never swallows the next one. Unreadable lines are skipped. State is never
+ * stored — it is folded from the events (foldSession). Local only: rulebook's
+ * .gitignore block ignores `.rulebook/*`.
+ */
+
+export const SESSIONS_DIR = path.join('.rulebook', 'sessions');
+/** Sessions untouched for longer than this are not offered for resuming. */
+export const RECENT_DAYS = 14;
+/** Without a recorded process id, a session counts as active this long after its last event. */
+const NO_PID_ACTIVE_MS = 2 * 60 * 60 * 1000;
+const TEXT_MAX = 4000;
+const SHORT_ID = 8;
+
+export type JournalEvent =
+    | { e: 'start'; source: string; pid?: number; transcript?: string }
+    /** `auto`: a typed prompt, closed by the end of its turn when it was the only one pending. */
+    | { e: 'request'; key: string; text: string; auto?: boolean; from?: string }
+    | { e: 'done'; id: string; outcome?: string }
+    | { e: 'note'; text: string }
+    | { e: 'agent'; id: string; type: string }
+    | { e: 'agent-done'; id: string; result: string }
+    /** `running`: ids of the background agents still running, when Claude Code reports them. */
+    | { e: 'turn'; text: string; running?: string[] }
+    /** Another session took over everything that was open. */
+    | { e: 'moved'; to: string }
+    | { e: 'end'; reason: string };
+
+type StoredEvent = JournalEvent & { t: string };
+
+export interface SessionRequest {
+    /** `r1`, `r2`, … — the position in the file, so it never changes. */
+    id: string;
+    key: string;
+    text: string;
+    at: string;
+    open: boolean;
+    auto: boolean;
+    outcome?: string;
+    from?: string;
+}
+
+export interface SessionAgent {
+    id: string;
+    type: string;
+    at: string;
+    /** `lost`: it was running when its session's process went away. */
+    status: 'running' | 'done' | 'lost';
+    result?: string;
+}
+
+export interface SessionView {
+    id: string;
+    startedAt: string;
+    lastAt: string;
+    pid?: number;
+    transcript?: string;
+    /** `SessionEnd` reason; absent while the session goes on, or after a crash. */
+    ended?: string;
+    requests: SessionRequest[];
+    agents: SessionAgent[];
+    notes: Array<{ at: string; text: string }>;
+    lastTurn?: string;
+    movedTo?: string;
+}
+
+export type SessionState = 'active' | 'ended' | 'interrupted';
+
+export const shortId = (id: string): string => id.slice(0, SHORT_ID);
+
+/** A session id or label as a safe file name; throws when nothing usable is left. */
+export function sessionFileId(id: string): string {
+    const safe = id
+        .trim()
+        .replace(/[^A-Za-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 100);
+    if (!safe) throw new Error('session id is empty');
+    return safe;
+}
+
+const sessionPath = (root: string, id: string): string =>
+    path.join(root, SESSIONS_DIR, `${sessionFileId(id)}.jsonl`);
+
+/** One line of at most `max` characters. */
+export function oneLine(text: string, max: number): string {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** Text as stored: credentials redacted first, then clipped. */
+export function storedText(text: string): string {
+    const clean = redactSecrets(text.trim());
+    return clean.length > TEXT_MAX ? `${clean.slice(0, TEXT_MAX - 1)}…` : clean;
+}
+
+export function requestEvent(
+    text: string,
+    extra: { auto?: boolean; from?: string } = {}
+): Extract<JournalEvent, { e: 'request' }> {
+    return { e: 'request', key: randomUUID().slice(0, 8), text: storedText(text), ...extra };
+}
+
+/** Append events and flush them to disk before returning. */
+export async function appendEvents(
+    root: string,
+    id: string,
+    events: readonly JournalEvent[],
+    now: Date = new Date()
+): Promise<void> {
+    if (events.length === 0) return;
+    const file = sessionPath(root, id);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const t = now.toISOString();
+    const lines = events.map((event) => `\n${JSON.stringify({ t, ...event })}\n`).join('');
+    const handle = await fs.open(file, 'a');
+    try {
+        await handle.write(lines);
+        await handle.sync();
+    } finally {
+        await handle.close();
+    }
+}
+
+/** Parse a journal; blank, torn and foreign lines are skipped. */
+export function parseEvents(raw: string): StoredEvent[] {
+    const events: StoredEvent[] = [];
+    for (const line of raw.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+            const event = JSON.parse(line) as StoredEvent | null;
+            if (event && typeof event.e === 'string' && typeof event.t === 'string') {
+                events.push(event);
+            }
+        } catch {
+            // a line cut short by a crash
+        }
+    }
+    return events;
+}
+
+/** The state of a session, computed from its events. Null when there are none. */
+export function foldSession(id: string, events: readonly StoredEvent[]): SessionView | null {
+    if (events.length === 0) return null;
+    const view: SessionView = {
+        id,
+        startedAt: events[0].t,
+        lastAt: events[events.length - 1].t,
+        requests: [],
+        agents: [],
+        notes: [],
+    };
+    const close = (request: SessionRequest, outcome?: string): void => {
+        request.open = false;
+        if (outcome) request.outcome = outcome;
+    };
+    for (const event of events) {
+        // Any later activity means the session was reopened after its end.
+        if (event.e !== 'end' && event.e !== 'moved') view.ended = undefined;
+        switch (event.e) {
+            case 'start':
+                view.pid = event.pid;
+                view.transcript = event.transcript ?? view.transcript;
+                // Compaction keeps the process and its agents; every other start is a new one.
+                if (event.source !== 'compact') {
+                    for (const a of view.agents) if (a.status === 'running') a.status = 'lost';
+                }
+                break;
+            case 'request':
+                view.requests.push({
+                    id: `r${view.requests.length + 1}`,
+                    key: event.key,
+                    text: event.text,
+                    at: event.t,
+                    open: true,
+                    auto: event.auto === true,
+                    ...(event.from ? { from: event.from } : {}),
+                });
+                break;
+            case 'done': {
+                const request = view.requests.find((r) => r.id === event.id);
+                if (request) close(request, event.outcome);
+                break;
+            }
+            case 'note':
+                view.notes.push({ at: event.t, text: event.text });
+                break;
+            case 'agent': {
+                const known = view.agents.find((a) => a.id === event.id);
+                if (known)
+                    known.status = 'running'; // continued with a new message
+                else {
+                    view.agents.push({
+                        id: event.id,
+                        type: event.type,
+                        at: event.t,
+                        status: 'running',
+                    });
+                }
+                break;
+            }
+            case 'agent-done': {
+                const agent = view.agents.find((a) => a.id === event.id);
+                if (agent) {
+                    agent.status = 'done';
+                    agent.result = event.result;
+                }
+                break;
+            }
+            case 'turn': {
+                view.lastTurn = event.text || view.lastTurn;
+                settleAgents(view.agents, event.running);
+                if (view.agents.some((a) => a.status === 'running')) break;
+                // One prompt, one finished turn, nothing in the background: answered.
+                // Several at once is where requests get lost, so those stay open
+                // until they are closed by name.
+                const pending = view.requests.filter((r) => r.open && r.auto);
+                if (pending.length === 1) close(pending[0], oneLine(event.text, 200));
+                else for (const r of pending) r.auto = false;
+                break;
+            }
+            case 'moved':
+                view.movedTo = event.to;
+                for (const r of view.requests) {
+                    if (r.open) close(r, `continued in session ${shortId(event.to)}`);
+                }
+                for (const a of view.agents) if (a.status !== 'done') a.status = 'done';
+                break;
+            case 'end':
+                view.ended = event.reason;
+                break;
+        }
+    }
+    return view;
+}
+
+/**
+ * A stopped agent sends no event, so the end of a turn is used to notice it:
+ * no background agent reported means none is running. Ids are trusted only when
+ * at least one of them is known here.
+ */
+function settleAgents(agents: SessionAgent[], running: string[] | undefined): void {
+    if (!running) return;
+    const known = agents.some((a) => running.includes(a.id));
+    if (running.length > 0 && !known) return;
+    for (const a of agents) {
+        if (a.status === 'running' && !running.includes(a.id)) a.status = 'done';
+    }
+}
+
+export interface ProcessProbe {
+    isAlive: (pid: number) => boolean;
+    /** Epoch ms of the last boot: any process recorded before it is gone. */
+    bootTime: number;
+    now: number;
+}
+
+export function systemProbe(): ProcessProbe {
+    const now = Date.now();
+    return {
+        now,
+        bootTime: now - os.uptime() * 1000,
+        isAlive: (pid) => {
+            try {
+                process.kill(pid, 0);
+                return true;
+            } catch (error) {
+                return (error as NodeJS.ErrnoException).code === 'EPERM';
+            }
+        },
+    };
+}
+
+export function sessionState(view: SessionView, probe: ProcessProbe): SessionState {
+    if (view.ended) return 'ended';
+    const last = Date.parse(view.lastAt);
+    if (last < probe.bootTime) return 'interrupted';
+    const alive =
+        view.pid !== undefined ? probe.isAlive(view.pid) : probe.now - last < NO_PID_ACTIVE_MS;
+    return alive ? 'active' : 'interrupted';
+}
+
+export const openRequests = (view: SessionView): SessionRequest[] =>
+    view.requests.filter((r) => r.open);
+
+export const openAgents = (view: SessionView): SessionAgent[] =>
+    view.agents.filter((a) => a.status !== 'done');
+
+/** Whether a session left something another one could continue. */
+export function isUnfinished(view: SessionView, state: SessionState): boolean {
+    return (
+        openRequests(view).length > 0 ||
+        (state !== 'active' && view.agents.some((a) => a.status === 'running'))
+    );
+}
+
+export async function readSession(root: string, id: string): Promise<SessionView | null> {
+    const fileId = sessionFileId(id);
+    let raw: string;
+    try {
+        raw = await fs.readFile(sessionPath(root, fileId), 'utf-8');
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+    }
+    return foldSession(fileId, parseEvents(raw));
+}
+
+async function sessionIds(root: string): Promise<string[]> {
+    try {
+        const names = await fs.readdir(path.join(root, SESSIONS_DIR));
+        return names.filter((n) => n.endsWith('.jsonl')).map((n) => n.slice(0, -'.jsonl'.length));
+    } catch {
+        return []; // no session recorded yet
+    }
+}
+
+export interface ListedSession {
+    view: SessionView;
+    state: SessionState;
+}
+
+/** Sessions, newest first. Without `all`, only those touched in the last RECENT_DAYS. */
+export async function listSessions(
+    root: string,
+    options: { all?: boolean; probe?: ProcessProbe } = {}
+): Promise<ListedSession[]> {
+    const probe = options.probe ?? systemProbe();
+    const oldest = probe.now - RECENT_DAYS * 24 * 60 * 60 * 1000;
+    const out: ListedSession[] = [];
+    for (const id of await sessionIds(root)) {
+        if (!options.all && (await fs.stat(sessionPath(root, id))).mtimeMs < oldest) continue;
+        const view = await readSession(root, id);
+        if (view) out.push({ view, state: sessionState(view, probe) });
+    }
+    return out.sort((a, b) => b.view.lastAt.localeCompare(a.view.lastAt));
+}
+
+/** A session by full id or unique prefix. Null when none matches; throws when several do. */
+export async function findSession(root: string, idOrPrefix: string): Promise<SessionView | null> {
+    const wanted = sessionFileId(idOrPrefix);
+    const ids = await sessionIds(root);
+    const matches = ids.includes(wanted) ? [wanted] : ids.filter((id) => id.startsWith(wanted));
+    if (matches.length > 1) {
+        throw new Error(`session "${idOrPrefix}" is ambiguous: ${matches.join(', ')}`);
+    }
+    return matches.length === 1 ? readSession(root, matches[0]) : null;
+}
+
+/**
+ * What the operator would recognise the agent by. Claude Code keeps the
+ * description next to the agent's transcript, a layout it does not document:
+ * the type alone is the answer when the file is not there.
+ */
+export async function agentLabel(view: SessionView, agent: SessionAgent): Promise<string> {
+    if (!view.transcript) return agent.type;
+    const meta = path.join(
+        view.transcript.replace(/\.jsonl$/, ''),
+        'subagents',
+        `agent-${agent.id}.meta.json`
+    );
+    try {
+        const { description } = JSON.parse(await fs.readFile(meta, 'utf-8')) as {
+            description?: unknown;
+        };
+        return typeof description === 'string' && description
+            ? `${agent.type}: ${oneLine(description, 100)}`
+            : agent.type;
+    } catch {
+        return agent.type;
+    }
+}
+
+const DONE_ENTRY = /^(r\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;
+
+export interface CheckpointInput {
+    session: string;
+    add?: string[];
+    /** `r3` or `r3: outcome`. */
+    done?: string[];
+    note?: string;
+}
+
+/** Record progress. An unknown session starts a journal, for tools without hooks. */
+export async function checkpoint(root: string, input: CheckpointInput): Promise<SessionView> {
+    const existing = await findSession(root, input.session);
+    const id = existing?.id ?? sessionFileId(input.session);
+    const events: JournalEvent[] = [];
+    for (const entry of input.done ?? []) {
+        const match = entry.trim().match(DONE_ENTRY);
+        const request = match && existing?.requests.find((r) => r.id === match[1].toLowerCase());
+        if (!request) {
+            const known = existing ? openRequests(existing).map((r) => r.id) : [];
+            throw new Error(
+                `unknown request "${entry}" in session ${shortId(id)}; use "r3" or "r3: outcome"` +
+                    ` (open: ${known.join(', ') || 'none'})`
+            );
+        }
+        const outcome = match[2] ? storedText(match[2]) : undefined;
+        events.push({ e: 'done', id: request.id, ...(outcome ? { outcome } : {}) });
+    }
+    for (const text of input.add ?? []) if (text.trim()) events.push(requestEvent(text));
+    if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note) });
+    if (events.length === 0) throw new Error('checkpoint requires add, done or summary');
+    if (!existing) events.unshift({ e: 'start', source: 'manual' });
+    await appendEvents(root, id, events);
+    return (await readSession(root, id))!;
+}
+
+export interface ResumeResult {
+    /** The session as it was left, before its open work moved. */
+    from: SessionView;
+    state: SessionState;
+    agents: Array<{ label: string; status: SessionAgent['status']; result?: string }>;
+    session: SessionView;
+}
+
+/**
+ * Move everything open in session `from` into `session`. The new journal is
+ * written first: a crash in between leaves the work listed twice, never lost.
+ */
+export async function resumeSession(
+    root: string,
+    input: { session: string; from: string },
+    probe: ProcessProbe = systemProbe()
+): Promise<ResumeResult> {
+    const from = await findSession(root, input.from);
+    if (!from) throw new Error(`session not found: ${input.from}`);
+    const target = await findSession(root, input.session);
+    const id = target?.id ?? sessionFileId(input.session);
+    if (id === from.id) throw new Error('a session cannot resume itself');
+    const state = sessionState(from, probe);
+    if (!isUnfinished(from, state)) {
+        throw new Error(
+            `session ${shortId(from.id)} has nothing open` +
+                (from.movedTo ? `; it was continued in session ${shortId(from.movedTo)}` : '')
+        );
+    }
+
+    const agents = await Promise.all(
+        from.agents.map(async (a) => ({
+            label: await agentLabel(from, a),
+            status: a.status,
+            ...(a.result ? { result: a.result } : {}),
+        }))
+    );
+    const events: JournalEvent[] = target ? [] : [{ e: 'start', source: 'manual' }];
+    for (const r of openRequests(from)) {
+        events.push(requestEvent(r.text, { from: `${shortId(from.id)}/${r.id}` }));
+    }
+    for (const a of agents) {
+        if (a.status === 'done') continue;
+        events.push(
+            requestEvent(`Interrupted agent — ${a.label}`, { from: `${shortId(from.id)}/agent` })
+        );
+    }
+    const lastNote = from.notes[from.notes.length - 1];
+    if (lastNote) {
+        events.push({
+            e: 'note',
+            text: storedText(`From session ${shortId(from.id)}: ${lastNote.text}`),
+        });
+    }
+    await appendEvents(root, id, events);
+    await appendEvents(root, from.id, [{ e: 'moved', to: id }]);
+    return { from, state, agents, session: (await readSession(root, id))! };
+}
+
+/** Whether this project keeps a journal: it has a `.rulebook/` and did not turn it off. */
+export function journalEnabled(
+    root: string,
+    config: { sessions?: { journal?: boolean } } | null | undefined
+): boolean {
+    return config?.sessions?.journal !== false && existsSync(path.join(root, '.rulebook'));
+}

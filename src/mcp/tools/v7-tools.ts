@@ -552,18 +552,82 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
         }
     );
 
+    /** checkpoint | resume: the model's side of the session journal (v8). */
+    async function journalAction(
+        root: string,
+        args: {
+            action: string;
+            session?: string;
+            from?: string;
+            add?: string[];
+            done?: string[];
+            summary?: string;
+        }
+    ): Promise<ToolResult> {
+        if (!args.session) {
+            return fail(
+                `${args.action} requires session: the id in the "Rulebook session journal" line, or any short label when there is none`
+            );
+        }
+        const journal = await import('../../core/sessions/journal.js');
+        const open = (view: import('../../core/sessions/journal.js').SessionView) =>
+            journal.openRequests(view).map((r) => ({ id: r.id, text: r.text }));
+        if (args.action === 'checkpoint') {
+            const view = await journal.checkpoint(root, {
+                session: args.session,
+                add: args.add,
+                done: args.done,
+                note: args.summary,
+            });
+            return ok({ session: view.id, open: open(view) });
+        }
+        if (!args.from) return fail('resume requires from: the session to continue');
+        const r = await journal.resumeSession(root, { session: args.session, from: args.from });
+        return ok({
+            session: r.session.id,
+            open: open(r.session),
+            from: {
+                id: r.from.id,
+                state: r.state,
+                lastAt: r.from.lastAt,
+                closed: r.from.requests
+                    .filter((q) => !q.open)
+                    .slice(-10)
+                    .map((q) => ({ text: journal.oneLine(q.text, 200), outcome: q.outcome })),
+                checkpoints: r.from.notes.slice(-5),
+                agents: r.agents.slice(-10).map((a) => ({
+                    ...a,
+                    ...(a.result ? { result: a.result.slice(0, 1000) } : {}),
+                })),
+                lastMessage: r.from.lastTurn,
+                transcript: r.from.transcript,
+            },
+            hint:
+                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it).' +
+                (r.state === 'active'
+                    ? ' That session still runs in another window: the operator must not use it for this work any more.'
+                    : ''),
+        });
+    }
+
     // ── rulebook_session ─────────────────────────────────────────────────
     server.registerTool(
         'rulebook_session',
         {
             title: 'Rulebook Session',
-            description: 'start: plans+tasks+learnings in one call | end: save summary',
+            description:
+                'start: plans+tasks+learnings+unfinished sessions | checkpoint: record progress in the session journal | ' +
+                'resume: take over the open work of session "from" | end: save summary',
             inputSchema: {
-                action: z.enum(['start', 'end']),
-                summary: z.string().optional().describe('end: session summary'),
+                action: z.enum(['start', 'checkpoint', 'resume', 'end']),
+                session: z.string().optional().describe('your journal id (any label if none)'),
+                add: z.array(z.string()).optional().describe('checkpoint: new requests'),
+                done: z.array(z.string()).optional().describe('checkpoint: "r3: outcome"'),
+                from: z.string().optional().describe('resume: session id'),
+                summary: z.string().optional().describe('end|checkpoint: state, next step'),
                 projectId: projectIdSchema,
             },
-            // end prepends a summary to PLANS.md; rotated history is archived, not dropped
+            // checkpoint and resume append to journals; end prepends a summary to PLANS.md; rotated history is archived, not dropped
             annotations: {
                 readOnlyHint: false,
                 destructiveHint: false,
@@ -574,6 +638,9 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
         async (args) => {
             try {
                 const root = await resolveRoot(args.projectId);
+                if (args.action === 'checkpoint' || args.action === 'resume') {
+                    return await journalAction(root, args);
+                }
                 const { join } = await import('path');
                 const { existsSync, mkdirSync } = await import('fs');
                 const { readFile, writeFile } = await import('fs/promises');
@@ -666,8 +733,25 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     } catch {
                         // no learnings yet
                     }
+                    const { isUnfinished, listSessions } =
+                        await import('../../core/sessions/journal.js');
+                    const { requestList } = await import('../../core/sessions/session-hook.js');
+                    const unfinished = (await listSessions(root))
+                        .filter((s) => isUnfinished(s.view, s.state))
+                        .slice(0, 5)
+                        .map(({ view, state }) => ({
+                            id: view.id,
+                            state,
+                            lastAt: view.lastAt,
+                            open: requestList(view.requests.filter((r) => r.open)),
+                            ...(view.notes.length > 0
+                                ? { checkpoint: view.notes[view.notes.length - 1].text }
+                                : {}),
+                        }));
                     const hint = [
                         authorHint,
+                        unfinished.length > 0 &&
+                            'unfinishedSessions may include this one. Continue another when the operator says so: {action:"resume", from}.',
                         openQuestions.length > 0 &&
                             `${openQuestions.length} decision request(s) await the operator. Show them (operatorPrompt) before starting new work; answer with rulebook_task {action:"answer"}.`,
                     ]
@@ -685,6 +769,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                               }
                             : {}),
                         ...(openQuestions.length > 0 ? { openQuestions } : {}),
+                        ...(unfinished.length > 0 ? { unfinishedSessions: unfinished } : {}),
                         ...(hint ? { hint } : {}),
                     });
                 }

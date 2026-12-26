@@ -1,0 +1,105 @@
+# Session Journal
+
+Rulebook 8.0.0 and later record what each agent session was asked, which
+subagents it ran and where it stopped. A new session continues from there: no
+handoff file, no repeating the request.
+
+## What it solves
+
+- Requests sent one after another in a long conversation get lost.
+- Subagents run in parallel and leave no record of what they were doing.
+- Changing session, window or account means writing a handoff by hand.
+- A crash or a power cut leaves nothing that says what was open.
+
+## How it works
+
+`rulebook init` and `rulebook update` install one small hook on six Claude Code
+events. The hook writes to `.rulebook/sessions/<session-id>.jsonl`, one file per
+session, so parallel sessions never write the same file.
+
+| Event | What is recorded |
+|---|---|
+| `SessionStart` | start, process id, transcript path |
+| `UserPromptSubmit` | the prompt, as request `r1`, `r2`, … |
+| `SubagentStart` / `SubagentStop` | the agent and its final report |
+| `Stop` | the last message of the turn |
+| `SessionEnd` | how the session ended |
+
+Every event is flushed to disk before the work goes on. A line cut short by a
+power cut is skipped and does not damage the others. The hook never blocks a
+prompt, a turn or an agent, and does not run on tool calls. It takes about
+0.15–0.2 s per event on Windows, half of it Node's own start-up.
+
+### When a request closes
+
+- **By itself**: it was the only one pending and its turn ended with no agent
+  running. Ordinary questions need no bookkeeping and add no context.
+- **By name**: requests that overlapped stay open. The agent is reminded of them
+  on every prompt until it closes each one with an outcome.
+
+A turn that ends normally with the work half done also closes its request. The
+agent is told to add what is left as a new request (`add`); that part depends on
+the agent, not on the hook.
+
+### Continuing in another session
+
+A new session is told which sessions of the project left work open. Say
+"continue" and the agent takes the work over:
+
+```
+rulebook_session {action:"resume", session:"<this one>", from:"<the other>"}
+```
+
+Open requests and interrupted agents move to the new session, and the old one is
+no longer offered. The answer also has the checkpoints, the agent reports, the
+last message and the transcript path.
+
+| State | Meaning |
+|---|---|
+| `active` | its process is running (possibly in another window) |
+| `ended` | closed normally, `/clear` included |
+| `interrupted` | the process is gone without closing: crash, power cut, killed |
+
+A window that no longer works after a change of account still counts as `active`
+while it is open. Tell the agent that the window is abandoned and it can resume it.
+
+## Commands
+
+```bash
+rulebook session list          # last 14 days, with open requests (--all for every session)
+rulebook session show <id>     # requests, agents, checkpoints and last message
+```
+
+| `rulebook_session` action | Parameters |
+|---|---|
+| `start` | — (the answer lists `unfinishedSessions`) |
+| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `summary` |
+| `resume` | `session`, `from` |
+| `end` | `summary` (saved to `PLANS.md`) |
+
+## Privacy
+
+The journal has the text of your prompts and of the agents' answers, up to 4,000
+characters each. It stays on your machine: rulebook's `.gitignore` block ignores
+the folder. Common credential shapes (keys, tokens, passwords in assignments) are
+masked before writing, but personal data is not. Nothing is deleted
+automatically; the files can be deleted at any time.
+
+## Turning it off
+
+```json
+{ "sessions": { "journal": false } }
+```
+
+in `.rulebook/rulebook.json`, then `rulebook update` removes the hooks.
+`checkpoint` and `resume` keep working when called.
+
+## Limits
+
+- The hooks are for Claude Code. In other tools the agent can call `checkpoint`
+  itself, with any short label as `session`.
+- Hooks need an installed `@hivehub/rulebook` 8.0.0 or later, in the project or
+  globally. With `npx` alone, `rulebook update` warns that they were not installed.
+- After a power cut, what happened since the last event is not in the journal.
+  The transcript usually has it, and the files on disk always win.
+- The journal does not travel between machines.

@@ -374,9 +374,11 @@ export function buildHookChecks(
                     `${shortCommand(e.command, 60)} [${where(e)}] timed out ${t.timeouts}× in ${days} d` +
                     ` (limit ${e.timeoutSec !== null ? `${e.timeoutSec} s` : 'default'}, p90 ${fmtMs(t.p90Ms)})`,
                 action:
-                    e.owner === 'rulebook' && e.event === 'UserPromptSubmit'
-                        ? 'turn the prompt gate off ("gate": {"promptHook": {"enabled": false}} in .rulebook/rulebook.json) and run `rulebook update`'
-                        : `make the hook faster or raise its "timeout" in ${e.sourcePath}`,
+                    e.rulebookHook === 'rulebook hook session'
+                        ? 'turn the session journal off ("sessions": {"journal": false} in .rulebook/rulebook.json) and run `rulebook update`'
+                        : e.owner === 'rulebook' && e.event === 'UserPromptSubmit'
+                          ? 'turn the prompt gate off ("gate": {"promptHook": {"enabled": false}} in .rulebook/rulebook.json) and run `rulebook update`'
+                          : `make the hook faster or raise its "timeout" in ${e.sourcePath}`,
             });
         }
         if (!e.blocking) continue;

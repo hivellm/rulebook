@@ -1,0 +1,214 @@
+import { classifiablePrompt } from '../typesafe/prompt-hook.js';
+import {
+    agentLabel,
+    appendEvents,
+    isUnfinished,
+    journalEnabled,
+    listSessions,
+    oneLine,
+    openAgents,
+    openRequests,
+    readSession,
+    requestEvent,
+    shortId,
+    storedText,
+    type JournalEvent,
+    type ListedSession,
+    type SessionRequest,
+    type SessionView,
+} from './journal.js';
+import type { RulebookConfig } from '../../types.js';
+
+/**
+ * The `session` hook (v8): one handler for the six Claude Code events the
+ * session journal needs. It records and informs; it never blocks a prompt, a
+ * turn or an agent (the retired v6 handoff did, docs/analysis/session-auto-cleanup/
+ * F-003). It adds context at session start, and on a prompt only while earlier
+ * requests or agents are open, so an ordinary question costs no tokens.
+ */
+
+/** Claude Code events the hook is installed on. None of them runs per tool call. */
+export const SESSION_HOOK_EVENTS = [
+    'SessionStart',
+    'UserPromptSubmit',
+    'SubagentStart',
+    'SubagentStop',
+    'Stop',
+    'SessionEnd',
+] as const;
+
+const LISTED_REQUESTS = 5;
+const LISTED_SESSIONS = 3;
+const REQUEST_CHARS = 120;
+
+export interface SessionHookContext {
+    projectRoot: string;
+    config: Partial<RulebookConfig> | null;
+    /** The Claude Code process: the hook's parent, since it runs without a shell. */
+    pid?: number;
+}
+
+const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+export async function sessionHook(
+    input: Record<string, unknown>,
+    ctx: SessionHookContext
+): Promise<object | null> {
+    const id = str(input.session_id);
+    const root = ctx.projectRoot;
+    if (!id || !journalEnabled(root, ctx.config)) return null;
+    const record = (...events: JournalEvent[]): Promise<void> => appendEvents(root, id, events);
+    const start = (source: string): JournalEvent => ({
+        e: 'start',
+        source,
+        pid: ctx.pid ?? process.ppid,
+        ...(str(input.transcript_path) ? { transcript: str(input.transcript_path) } : {}),
+    });
+
+    switch (input.hook_event_name) {
+        case 'SessionStart': {
+            await record(start(str(input.source) || 'startup'));
+            const view = await readSession(root, id);
+            if (!view) return null;
+            const others = (await listSessions(root)).filter((s) => s.view.id !== view.id);
+            return context('SessionStart', await startContext(view, others));
+        }
+        case 'UserPromptSubmit': {
+            // Notifications and agent messages are not requests of the operator.
+            const prompt = classifiablePrompt(str(input.prompt));
+            if (prompt === null || str(input.agent_id)) return null;
+            const known = (await readSession(root, id)) !== null;
+            const request = requestEvent(prompt, { auto: true });
+            await record(...(known ? [] : [start('late')]), request);
+            const view = await readSession(root, id);
+            const text = view && (await promptContext(view, request.key, !known));
+            return text ? context('UserPromptSubmit', text) : null;
+        }
+        case 'SubagentStart':
+            if (str(input.agent_id)) {
+                await record({
+                    e: 'agent',
+                    id: str(input.agent_id),
+                    type: str(input.agent_type) || 'agent',
+                });
+            }
+            return null;
+        case 'SubagentStop':
+            if (str(input.agent_id)) {
+                await record({
+                    e: 'agent-done',
+                    id: str(input.agent_id),
+                    result: storedText(str(input.last_assistant_message)),
+                });
+            }
+            return null;
+        case 'Stop':
+            await record({
+                e: 'turn',
+                text: storedText(str(input.last_assistant_message)),
+                ...(Array.isArray(input.background_tasks)
+                    ? { running: backgroundAgentIds(input.background_tasks) }
+                    : {}),
+            });
+            return null;
+        case 'SessionEnd':
+            await record({ e: 'end', reason: str(input.reason) || 'other' });
+            return null;
+        default:
+            return null;
+    }
+}
+
+/** Ids of the background tasks that are agents (shells and monitors have no agent_type). */
+function backgroundAgentIds(tasks: unknown[]): string[] {
+    return tasks
+        .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+        .filter((t) => str(t.agent_type) !== '')
+        .map((t) => str(t.id));
+}
+
+function context(hookEventName: string, additionalContext: string): object {
+    return { hookSpecificOutput: { hookEventName, additionalContext } };
+}
+
+/** `r3 "…"; r4 "…" (+2 more)`, oldest first. */
+export function requestList(requests: readonly SessionRequest[]): string {
+    const shown = requests
+        .slice(0, LISTED_REQUESTS)
+        .map((r) => `${r.id} "${oneLine(r.text, REQUEST_CHARS)}"`);
+    const more = requests.length - shown.length;
+    return shown.join('; ') + (more > 0 ? ` (+${more} more)` : '');
+}
+
+async function agentList(view: SessionView): Promise<string> {
+    const labels = await Promise.all(openAgents(view).map((a) => agentLabel(view, a)));
+    return labels.join('; ');
+}
+
+/** Context for a prompt: what is still open besides it, or null when nothing is. */
+export async function promptContext(
+    view: SessionView,
+    key: string,
+    announce = false
+): Promise<string | null> {
+    const session = shortId(view.id);
+    const current = view.requests.find((r) => r.key === key);
+    const earlier = openRequests(view).filter((r) => r.key !== key);
+    const running = view.agents.some((a) => a.status === 'running');
+    if (earlier.length === 0 && !running && !announce) return null;
+    const lines = [`Rulebook session journal "${session}": this prompt is ${current?.id}.`];
+    if (earlier.length > 0) {
+        lines.push(
+            `Still open from before: ${requestList(earlier)}. Finish them too, or close what is done: ` +
+                `rulebook_session {action:"checkpoint", session:"${session}", done:["${earlier[0].id}: outcome"]}.`
+        );
+    }
+    if (running) lines.push(`Agents running: ${await agentList(view)}.`);
+    return lines.join('\n');
+}
+
+/** Context at session start: this session's id and open work, then what other sessions left. */
+export async function startContext(
+    view: SessionView,
+    others: readonly ListedSession[]
+): Promise<string> {
+    const session = shortId(view.id);
+    const lines = [
+        `Rulebook session journal "${session}" records prompts, agents and turns. Pass session:"${session}" to rulebook_session checkpoint/resume.`,
+    ];
+    const open = openRequests(view);
+    if (open.length > 0) {
+        lines.push(`Open in this session: ${requestList(open)}.`);
+        const lost = await agentList(view);
+        if (lost) lines.push(`Agents without a recorded result: ${lost}.`);
+        const note = view.notes[view.notes.length - 1];
+        if (note) lines.push(`Last checkpoint: ${oneLine(note.text, 600)}`);
+    }
+
+    const unfinished = others.filter((s) => isUnfinished(s.view, s.state));
+    if (unfinished.length > 0) {
+        lines.push('Unfinished work in other sessions:');
+        for (const s of unfinished.slice(0, LISTED_SESSIONS)) lines.push(await otherLine(s));
+        const more = unfinished.length - LISTED_SESSIONS;
+        if (more > 0) lines.push(`- ${more} more: rulebook session list`);
+        lines.push(
+            'Tell the operator in one line. When they say to continue it: ' +
+                `rulebook_session {action:"resume", session:"${session}", from:"<id>"}, check the result against the disk, go on. ` +
+                'An active session is still open in another window: do not repeat its work, and resume it only when the operator says that window is abandoned.'
+        );
+    }
+    return lines.join('\n');
+}
+
+async function otherLine({ view, state }: ListedSession): Promise<string> {
+    const parts = [
+        `- "${shortId(view.id)}" (${state}, last event ${view.lastAt.slice(0, 16).replace('T', ' ')} UTC)`,
+    ];
+    const open = openRequests(view);
+    if (open.length > 0) parts.push(requestList(open));
+    const agents = await agentList(view);
+    if (agents) parts.push(`agents: ${agents}`);
+    const note = view.notes[view.notes.length - 1];
+    if (note) parts.push(`checkpoint: ${oneLine(note.text, 200)}`);
+    return parts.join(' | ');
+}

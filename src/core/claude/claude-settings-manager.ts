@@ -13,6 +13,7 @@ import {
 import { getTemplatesDir } from '../generators/generator.js';
 import { isCatalogued, normalizeContent } from '../migration/legacy-catalogue.js';
 import { PROMPT_HOOK_DEFAULTS, promptHookTimeoutSec } from '../typesafe/prompt-hook.js';
+import { SESSION_HOOK_EVENTS } from '../sessions/session-hook.js';
 import type { RulebookConfig } from '../../types.js';
 
 const execAsync = promisify(exec);
@@ -45,6 +46,9 @@ const execFileAsync = promisify(execFile);
  * - v7.4: one opt-in PreToolUse hook (`jev-gate.sh tool`) that asks Jev about
  *   risky tool calls after cheap deterministic checks. Fail-open, bounded by a
  *   deadline plus a settings `timeout`; answers deny/ask, never allow.
+ * - v8: the session journal hooks (`node <hook-main.js> session`), on by
+ *   default: one entry per SESSION_HOOK_EVENTS. They record prompts, agents and
+ *   turns; they never block, and none of them runs per tool call.
  * - The full-autonomy permission profile (F-011): `defaultMode: acceptEdits`
  *   plus a broad allow list so the model never stalls on permission prompts.
  *   Rulebook only sets defaultMode when absent and only ever removes its own
@@ -80,7 +84,9 @@ export interface ClaudeSettingsDesire {
      * False/absent removes it.
      */
     jevPromptGate?: boolean;
-    /** The entry the prompt hook runs; resolved with resolveHookMain() when absent, `null` = none found. */
+    /** v8: install the session journal hooks. False/absent removes them. */
+    sessionJournal?: boolean;
+    /** The entry the prompt and session hooks run; resolved with resolveHookMain() when absent, `null` = none found. */
     hookMain?: HookMainTarget | null;
     /** Deadline the prompt hook runs with (`gate.promptHook.deadlineMs`); sets its `timeout`. Default 1500. */
     jevPromptGateDeadlineMs?: number;
@@ -278,6 +284,10 @@ export const JEV_TOOL_GATE_SIGNATURE = `${JEV_GATE_SCRIPT} tool`;
  */
 export const HOOK_MAIN_FILE = 'hook-main.js';
 export const JEV_PROMPT_HOOK_SIGNATURE = `${HOOK_MAIN_FILE} prompt-gate`;
+/** v8: the session journal hooks, same entry and form. */
+export const SESSION_HOOK_SIGNATURE = `${HOOK_MAIN_FILE} session`;
+/** Seconds. A run takes ~0.15 s, half of it Node start-up; the limit only frees a prompt from a stuck disk. */
+const SESSION_HOOK_TIMEOUT_SEC = 10;
 const RULEBOOK_PACKAGE = '@hivehub/rulebook';
 const HOOK_MAIN_IN_PACKAGE = ['dist', 'cli', HOOK_MAIN_FILE];
 
@@ -287,6 +297,8 @@ export interface HookMainTarget {
     arg: string;
     path: string;
     source: 'project' | 'self' | 'global';
+    /** False when that install predates the session journal (v8) and would ignore its hooks. */
+    sessions: boolean;
 }
 
 export interface ResolveHookMainOptions {
@@ -332,6 +344,8 @@ export async function resolveHookMain(
 ): Promise<HookMainTarget | null> {
     const validate = options.validate ?? loadsHookModule;
     const usable = async (file: string) => (await fileExists(file)) && (await validate(file));
+    const hasSessions = (file: string) =>
+        existsSync(path.join(path.dirname(file), '..', 'core', 'sessions', 'session-hook.js'));
 
     const local = path.join(projectRoot, 'node_modules', RULEBOOK_PACKAGE, ...HOOK_MAIN_IN_PACKAGE);
     if (await usable(local)) {
@@ -344,6 +358,7 @@ export async function resolveHookMain(
             ].join('/'),
             path: local,
             source: 'project',
+            sessions: hasSessions(local),
         };
     }
 
@@ -361,13 +376,21 @@ export async function resolveHookMain(
             arg: ['${CLAUDE_PROJECT_DIR}', ...HOOK_MAIN_IN_PACKAGE].join('/'),
             path: own,
             source: 'self',
+            sessions: hasSessions(own),
         };
     }
 
     const globalRoot = await (options.globalRoot ?? npmGlobalRoot)();
     if (globalRoot) {
         const global = path.join(globalRoot, RULEBOOK_PACKAGE, ...HOOK_MAIN_IN_PACKAGE);
-        if (await usable(global)) return { arg: global, path: global, source: 'global' };
+        if (await usable(global)) {
+            return {
+                arg: global,
+                path: global,
+                source: 'global',
+                sessions: hasSessions(global),
+            };
+        }
     }
     return null;
 }
@@ -419,6 +442,7 @@ const CURRENT_SIGNATURES = [
     JEV_GATE_SIGNATURE,
     JEV_PROMPT_HOOK_SIGNATURE,
     JEV_TOOL_GATE_SIGNATURE,
+    SESSION_HOOK_SIGNATURE,
 ];
 
 /** `.claude/hooks/<file>` references in a hook command (any quoting/prefix). */
@@ -433,13 +457,14 @@ export function isRetiredRulebookHook(command: string): boolean {
 
 /**
  * True when `command` is a rulebook hook: a retired one, one that runs a
- * script rulebook ships today from `.claude/hooks/`, or the v7.5 exec-form
- * prompt hook (`command` here is the command plus its `args`). Anything else
+ * script rulebook ships today from `.claude/hooks/`, or an exec-form
+ * prompt or session hook (`command` here is the command plus its `args`). Anything else
  * is the user's and is never touched.
  */
 export function isRulebookHook(command: string): boolean {
     if (isRetiredRulebookHook(command)) return true;
     if (command.includes(JEV_PROMPT_HOOK_SIGNATURE)) return true;
+    if (command.includes(SESSION_HOOK_SIGNATURE)) return true;
     for (const m of command.matchAll(HOOK_SCRIPT_REF)) {
         if (CURRENT_HOOK_SCRIPTS.includes(m[1])) return true;
     }
@@ -504,7 +529,8 @@ export async function applyClaudeSettings(
             removedScripts.push(`.claude/hooks/${script}`);
         }
     }
-    const hookMain = desire.jevPromptGate
+    const needsHookMain = desire.jevPromptGate || desire.sessionJournal;
+    const hookMain = needsHookMain
         ? desire.hookMain !== undefined
             ? desire.hookMain
             : await resolveHookMain(projectRoot)
@@ -571,6 +597,29 @@ export async function applyClaudeSettings(
         warnings.push(
             `Jev prompt hook not installed: no loadable ${RULEBOOK_PACKAGE} found in the project's ` +
                 `node_modules or the global npm root. Install it (npm i -D ${RULEBOOK_PACKAGE}), then run rulebook update.`
+        );
+    }
+
+    // Session journal: the same entry on every event it records.
+    if (desire.sessionJournal && hookMain?.sessions) {
+        for (const event of SESSION_HOOK_EVENTS) {
+            upsertHook(
+                existing.hooks,
+                event,
+                undefined,
+                SESSION_HOOK_SIGNATURE,
+                'node',
+                SESSION_HOOK_TIMEOUT_SEC,
+                [hookMain.arg, 'session']
+            );
+        }
+    } else if (desire.sessionJournal) {
+        warnings.push(
+            'Session journal hooks not installed: ' +
+                (hookMain
+                    ? `the ${RULEBOOK_PACKAGE} at ${hookMain.path} is older than 8.0.0. Update it`
+                    : `no loadable ${RULEBOOK_PACKAGE} found in the project's node_modules or the global npm root. Install it`) +
+                ` (npm i -D ${RULEBOOK_PACKAGE}, or -g), then run rulebook update.`
         );
     }
 

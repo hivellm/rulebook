@@ -1,0 +1,11 @@
+{
+  "id": 1,
+  "slug": "session-journal-is-written-by-default-on-hooks-that-never-block",
+  "title": "Session journal is written by default-on hooks that never block",
+  "status": "proposed",
+  "date": "2026-12-26",
+  "relatedTasks": [
+    "phase1_session-journal"
+  ],
+  "supersededBy": null
+}
