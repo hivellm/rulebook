@@ -54,6 +54,8 @@ const CORRECTION = new RegExp(
             'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
             'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',
             '(uma?|q|que) (\\w+ )?(merda|lixo|bosta|porcaria)',
+            // "o rodape destoa do resto", "ficou largo demais", "fora do padrao"
+            `d[ei]sto(a|am|ando|antes?)|${STATE} \\w+ demais(?! de bo[am]\\b)|fora d[oe] (estilo|padrao)`,
             `${STATE} (merda|lixo|bosta|ruim|ruins|horrivel|horriveis|fei[oa]s?|estranh[oa]s?|invertid[oa]s?|deformad[oa]s?|tort[oa]s?|quebrad[oa]s?|dur[oa]s?|flutuando|igual)`,
             `(vc|voce) ${NOT} (fez|seguiu)`,
             `(mais|mas|so q|so que) ${NOT} (aparece\\w*|funciona\\w*)`,
@@ -68,7 +70,7 @@ const ACCEPTED = new RegExp(
     '\\b(' +
         [
             `${STATE} (bom|boa|otim[oa]|excelente|perfeit[oa]|incrivel|incriveis|maravilhos[oa]|show|foda(?! (de|pra|d) )|lind[oa]|bonit[oa]|bacana|legal|top|animal|do caralho)`,
-            'perfeit[oa]|parabens|aprovad[oa]|aprovei|aprovando|gostei|adorei|amei|curti|mandou bem',
+            'surreal de (bom|boa)|absurdamente (bom|boa|boas|bons)|perfeit[oa]|parabens|aprovad[oa]|aprovei|aprovando|gostei|adorei|amei|curti|mandou bem',
             'looks (good|great|perfect)|perfect|approved|well done|great job|love it',
         ].join('|') +
         ')\\b'
