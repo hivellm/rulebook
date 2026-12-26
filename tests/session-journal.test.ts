@@ -646,6 +646,10 @@ describe('checkpoint', () => {
         for (const promise of ['agent legs writes the lesson', 'see Docs/none.md', 'in Races/']) {
             await expect(say(promise)).rejects.toThrow('no file that exists');
         }
+        // The memory of one account is lost to the next one.
+        const memory = '/home/me/.claude/projects/p--x/memory/price.md';
+        files.set(memory, '#');
+        await expect(say(`memory, ${memory}`)).rejects.toThrow('memory of one account');
         await say('fur by weight (Races/Big Wolf/notes.md:12).');
         await say('kept as 2026-12-26T10-00-00-x');
         expect((await readSession(ROOT, A))!.learned).toHaveLength(2);

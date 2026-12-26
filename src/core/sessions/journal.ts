@@ -780,6 +780,9 @@ export interface CheckpointInput {
     outside?: boolean;
 }
 
+/** Claude Code's own memory belongs to one account: the next one does not see it. */
+const ACCOUNT_MEMORY = /[\\/]projects[\\/][^\\/]+[\\/]memory[\\/]/i;
+
 /**
  * Whether an answer about learning can be believed: it names a file that is there, a
  * recorded lesson, or says that nothing was new. "An agent will write it" is neither.
@@ -801,6 +804,7 @@ function isWrittenDown(root: string, text: string): boolean {
                 return existsSync(operatorPath());
             return (
                 /[^\s.]\.\w+$/.test(name) &&
+                !ACCOUNT_MEMORY.test(name) &&
                 existsSync(path.isAbsolute(name) ? name : path.join(root, name))
             );
         })
@@ -877,6 +881,12 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
         const text = (match ? match[2] : entry)?.trim();
         if (!text) throw new Error(`"${entry}" does not say what was learned, or why nothing was`);
         if (!isWrittenDown(root, text)) {
+            if (ACCOUNT_MEMORY.test(text)) {
+                throw new Error(
+                    `"${oneLine(entry, 80)}" is in the memory of one account, and the operator works with several: write it in this project ` +
+                        '(rulebook_memory {kind:"learning", action:"add"} or the lesson folder), or, if it holds everywhere, `rulebook operator add "…"`'
+                );
+            }
             throw new Error(
                 `"${oneLine(entry, 80)}" names no file that exists: write it down first, then say "what, path/to/file.md"` +
                     ' (or the id of the learning, or "nothing new, because …"). What an agent will still write stays due'
