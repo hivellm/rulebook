@@ -79,6 +79,7 @@ import {
     listSessions,
     openRequests,
     parseEvents,
+    learningDue,
     readSession,
     resumeSession,
     sessionState,
@@ -817,6 +818,19 @@ describe('the way the operator works', () => {
         const rules = (await readOperator(home))!;
         expect(rules.length).toBeLessThan(3200);
         expect(rules).toMatch(/^- word .*…\n\(cut: the whole is in /s);
+    });
+
+    it('leaves a session alone that a script started: its last message is the result', async () => {
+        const transcript_path = `${ROOT}/t/p.jsonl`;
+        await fire('UserPromptSubmit', A, { prompt: 'the wing looks bad', transcript_path });
+        await checkpoint(ROOT, { session: A, add: ['port the parser'] });
+        files.set(transcript_path, '{"type":"user","turnOrigin":"sdk"}\n');
+        const end = { transcript_path, last_assistant_message: 'verdict', background_tasks: [] };
+        expect(await fire('Stop', A, end)).toBeNull();
+        expect(learningDue((await readSession(ROOT, A))!)).toBe(false);
+        files.set(transcript_path, '{"type":"user","turnOrigin":"human"}\n');
+        await fire('UserPromptSubmit', B, { prompt: 'the wing looks bad', transcript_path });
+        expect(await stop(B, 'ok')).toContain('the wing looks bad');
     });
 
     it('does not hold a session that was paused on purpose', async () => {

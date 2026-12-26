@@ -55,6 +55,7 @@ export type JournalEvent =
     /** Techniques whose lessons were put in front of the agent: once per context. */
     /** The operator's file changed while the session was open, and was given again. */
     | { e: 'operator' }
+    | { e: 'program' }
     | { e: 'brief'; names: string[] }
     | { e: 'agent'; id: string; type: string }
     | { e: 'agent-done'; id: string; result: string }
@@ -117,6 +118,8 @@ export interface SessionView {
     transcript?: string;
     /** The session whose conversation this one is a copy of (reopened in another account, or forked). */
     copyOf?: string;
+    /** Started by a script (`claude -p`): nobody corrects it, and its last message is the result. */
+    program?: boolean;
     /** `SessionEnd` reason; absent while the session goes on, or after a crash. */
     ended?: string;
     /** How many prompts the hooks recorded, as opposed to requests the agent added. */
@@ -285,13 +288,14 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     for (const a of view.agents) if (a.status === 'running') a.status = 'lost';
                 }
                 break;
-            case 'request':
+            case 'request': {
+                const signal = view.program ? undefined : event.signal;
                 if (event.auto) {
                     view.prompts++;
                     view.lastPrompt = { at: event.t, text: event.text };
                     view.promptsSinceLearned++;
                 }
-                if (event.signal) {
+                if (signal) {
                     nudged = false;
                     view.gated = false;
                     view.nudgeDue = false;
@@ -306,9 +310,10 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     ...(event.from ? { from: event.from } : {}),
                     ...(event.now ? { now: event.now } : {}),
                     ...(event.waiting ? { waiting: event.waiting } : {}),
-                    ...(event.signal ? { signal: event.signal } : {}),
+                    ...(signal ? { signal } : {}),
                 });
                 break;
+            }
             case 'restate': {
                 const request = view.requests.find((r) => r.id === event.id);
                 if (!request) break;
@@ -358,6 +363,11 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     text: event.text,
                     open: true,
                 });
+                break;
+            case 'program':
+                view.program = true;
+                view.nudgeDue = false;
+                for (const r of view.requests) r.signal = undefined;
                 break;
             case 'operator':
                 view.operatorAt = event.t;
@@ -485,7 +495,8 @@ const PROMPTS_WITHOUT_RECORD = 8;
 
 /** Work went by with nothing written down, whatever the words of the prompts were. */
 export const workUnrecorded = (view: SessionView): boolean =>
-    view.promptsSinceLearned >= PROMPTS_WITHOUT_RECORD || view.compactionsSinceLearned > 0;
+    !view.program &&
+    (view.promptsSinceLearned >= PROMPTS_WITHOUT_RECORD || view.compactionsSinceLearned > 0);
 
 /** Whether closing this session now would lose something it learned. */
 export const learningDue = (view: SessionView): boolean =>
@@ -860,6 +871,15 @@ export async function briefWork(
 
 /** The session a transcript was copied from: Claude Code names it on each copied line. */
 export async function copiedFrom(transcript: string): Promise<string | null> {
+    return inHead(transcript, /"forkedFrom":\{"sessionId":"([\w-]+)"/);
+}
+
+/** Whether a script asked, not a person: Claude Code notes the origin of each prompt. */
+export async function startedByProgram(transcript: string): Promise<boolean> {
+    return (await inHead(transcript, /"turnOrigin":"(\w+)"/)) === 'sdk';
+}
+
+async function inHead(transcript: string, pattern: RegExp): Promise<string | null> {
     try {
         const handle = await fs.open(transcript, 'r');
         try {
@@ -870,7 +890,7 @@ export async function copiedFrom(transcript: string): Promise<string | null> {
                 0
             );
             const head = buffer.toString('utf-8', 0, bytesRead);
-            return head.match(/"forkedFrom":\{"sessionId":"([\w-]+)"/)?.[1] ?? null;
+            return head.match(pattern)?.[1] ?? null;
         } finally {
             await handle.close();
         }

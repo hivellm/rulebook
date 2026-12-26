@@ -5,6 +5,7 @@ import {
     appendEvents,
     briefWork,
     copiedFrom,
+    startedByProgram,
     currentText,
     isUnfinished,
     learningDue,
@@ -167,7 +168,9 @@ export async function sessionHook(
                 return context('UserPromptSubmit', text);
             }
             const taken = await takeOverLine(root, id);
-            const signal = remind ? learningSignal(prompt) : null;
+            const program = await startedByProgram(str(input.transcript_path));
+            if (program) await appendEvents(root, id, [{ e: 'program' }]);
+            const signal = remind && !program ? learningSignal(prompt) : null;
             const request = requestEvent(prompt, { auto: true, ...(signal ? { signal } : {}) });
             await record(request);
             const view = await readSession(root, id);
@@ -234,6 +237,11 @@ export async function sessionHook(
             if (input.stop_hook_active === true) return null;
             const view = await readSession(root, id);
             if (!view) return null;
+            // The caller reads the last message: a hold would put another one in its place.
+            if (view.program || (await startedByProgram(str(input.transcript_path)))) {
+                if (!view.program) await appendEvents(root, id, [{ e: 'program' }]);
+                return null;
+            }
             // "Stop" means now: nothing is asked, what is owed is named again later.
             if (STOP.test(lastAsked(view))) return null;
             // With agents at work the last correction has no outcome yet; older debt has. A
