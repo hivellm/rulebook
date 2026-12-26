@@ -37,6 +37,10 @@ export type JournalEvent =
           key: string;
           text: string;
           auto?: boolean;
+          /** Typed by the operator in a session this one took over. */
+          typed?: boolean;
+          /** Put here from another window: this session has to be told. */
+          outside?: boolean;
           now?: string;
           from?: string;
           waiting?: string;
@@ -55,6 +59,8 @@ export type JournalEvent =
     /** Techniques whose lessons were put in front of the agent: once per context. */
     /** The operator's file changed while the session was open, and was given again. */
     | { e: 'operator' }
+    /** The requests put here from another window were shown. */
+    | { e: 'seen' }
     | { e: 'program' }
     | { e: 'brief'; names: string[] }
     | { e: 'agent'; id: string; type: string }
@@ -78,6 +84,10 @@ export interface SessionRequest {
     at: string;
     open: boolean;
     auto: boolean;
+    /** The operator's own words, here or in the session it came from. */
+    typed: boolean;
+    /** From another window, not shown to this session yet. */
+    unseen?: boolean;
     outcome?: string;
     from?: string;
     /** Where it stands in the agent's words; `text` keeps the operator's. */
@@ -186,6 +196,8 @@ export function requestEvent(
     text: string,
     extra: {
         auto?: boolean;
+        typed?: boolean;
+        outside?: boolean;
         from?: string;
         now?: string;
         waiting?: string;
@@ -315,6 +327,8 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     at: event.t,
                     open: true,
                     auto: event.auto === true,
+                    typed: event.auto === true || event.typed === true,
+                    ...(event.outside ? { unseen: true } : {}),
                     ...(event.from ? { from: event.from } : {}),
                     ...(event.now ? { now: event.now } : {}),
                     ...(event.waiting ? { waiting: event.waiting } : {}),
@@ -376,6 +390,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 view.program = true;
                 view.nudgeDue = false;
                 for (const r of view.requests) r.signal = undefined;
+                break;
+            case 'seen':
+                for (const r of view.requests) r.unseen = undefined;
                 break;
             case 'operator':
                 view.operatorAt = event.t;
@@ -538,6 +555,30 @@ export function keptHint(view: SessionView): string | null {
     );
 }
 
+/**
+ * What is still to do, for a panel or a script of the project to show: `<id>.todo.json`
+ * beside the journal, newest first. An operator who cannot see that a request waits
+ * takes it for lost.
+ */
+export async function writeTodo(root: string, view: SessionView): Promise<void> {
+    const open = openRequests(view)
+        .reverse()
+        .map((r) => ({
+            id: r.id,
+            text: r.text,
+            typed: r.typed,
+            at: r.at,
+            ...(r.now ? { now: r.now } : {}),
+            ...(r.waiting ? { waiting: r.waiting } : {}),
+        }));
+    const file = sessionPath(root, view.id).replace(/\.jsonl$/, '.todo.json');
+    try {
+        await fs.writeFile(file, JSON.stringify({ session: view.id, at: view.lastAt, open }));
+    } catch {
+        // Only a copy: the journal has it all.
+    }
+}
+
 /** More than this is no list any more: what is really open drowns in it. */
 const OPEN_PILE = 15;
 const PILE_NAMED = 8;
@@ -690,6 +731,8 @@ export interface CheckpointInput {
     /** `r3: what was learned, file`; without an id it answers for all that is due. */
     learned?: string[];
     note?: string;
+    /** Written from another window: the session is told at its next activity. */
+    outside?: boolean;
 }
 
 /**
@@ -800,8 +843,13 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
     if (events.length === 0)
         throw new Error('checkpoint requires add, done, wait, keep, learned or summary');
     if (!existing) events.unshift({ e: 'start', source: 'manual' });
+    if (input.outside) {
+        for (const event of events) if (event.e === 'request') event.outside = true;
+    }
     await appendEvents(root, id, events);
-    return (await readSession(root, id))!;
+    const view = (await readSession(root, id))!;
+    await writeTodo(root, view);
+    return view;
 }
 
 export interface ResumeResult {
@@ -846,6 +894,7 @@ export async function resumeSession(
         events.push(
             requestEvent(r.text, {
                 from: `${shortId(from.id)}/${r.id}`,
+                ...(r.typed ? { typed: true } : {}),
                 ...(r.now ? { now: r.now } : {}),
                 ...(r.waiting ? { waiting: r.waiting } : {}),
                 ...(r.signal ? { signal: r.signal } : {}),
@@ -883,7 +932,9 @@ export async function resumeSession(
     }
     await appendEvents(root, id, events);
     await appendEvents(root, from.id, [{ e: 'moved', to: id }]);
-    return { from, state, agents, session: (await readSession(root, id))! };
+    const session = (await readSession(root, id))!;
+    await writeTodo(root, session);
+    return { from, state, agents, session };
 }
 
 /**

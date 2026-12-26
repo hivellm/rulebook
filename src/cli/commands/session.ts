@@ -123,7 +123,11 @@ export async function sessionCheckpointCommand(
             ? (JSON.parse(await (deps.stdin ?? readStdin)()) as CheckpointOptions)
             : options;
         const root = deps.projectRoot ?? process.cwd();
-        const view = await checkpoint(root, { session, note, add, done, wait, keep, learned });
+        // From the shell of another session: that one has to be told.
+        const caller = process.env.CLAUDE_CODE_SESSION_ID;
+        const outside = !!caller && !caller.startsWith(session);
+        const input = { session, note, add, done, wait, keep, learned, outside };
+        const view = await checkpoint(root, input);
         logOpen(view, log);
         const hint = checkpointHint(view, { keep, done, learned });
         if (hint) log(chalk.yellow(hint));

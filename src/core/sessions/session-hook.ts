@@ -7,6 +7,7 @@ import {
     copiedFrom,
     STOP,
     startedByProgram,
+    writeTodo,
     currentText,
     isUnfinished,
     learningDue,
@@ -163,10 +164,11 @@ export async function sessionHook(
             if (prompt === null) {
                 // An agent came back between two prompts: a good moment for what is due, once.
                 const view = await readSession(root, id);
+                const outside = view && (await outsideLine(root, view));
                 const text = view?.nudgeDue ? due(view) : null;
-                if (!text) return null;
-                await appendEvents(root, id, [{ e: 'nudge' }]);
-                return context('UserPromptSubmit', text);
+                if (text) await appendEvents(root, id, [{ e: 'nudge' }]);
+                if (!text && !outside) return null;
+                return context('UserPromptSubmit', [outside, text].filter(Boolean).join('\n'));
             }
             const taken = await takeOverLine(root, id);
             const program = await startedByProgram(str(input.transcript_path));
@@ -185,8 +187,10 @@ export async function sessionHook(
             const changed = view && (await operatorChanged(view.operatorAt, ctx.home));
             const operator = changed ? await operatorContext(ctx.home) : null;
             if (operator) await appendEvents(root, id, [{ e: 'operator' }]);
+            if (view) await writeTodo(root, view);
             const parts = [
                 taken,
+                view && (await outsideLine(root, view)),
                 operator && `Changed since this session read it. ${operator}`,
                 text,
                 technique?.text,
@@ -238,6 +242,7 @@ export async function sessionHook(
             if (input.stop_hook_active === true) return null;
             const view = await readSession(root, id);
             if (!view) return null;
+            await writeTodo(root, view);
             // The caller reads the last message: a hold would put another one in its place.
             if (view.program || (await startedByProgram(str(input.transcript_path)))) {
                 if (!view.program) await appendEvents(root, id, [{ e: 'program' }]);
@@ -464,6 +469,17 @@ export async function startContext(
         );
     }
     return lines.join('\n');
+}
+
+/** What another window put into this journal, whole and once: it may change work that runs. */
+async function outsideLine(root: string, view: SessionView): Promise<string | null> {
+    const news = view.requests.filter((r) => r.open && r.unseen);
+    if (news.length === 0) return null;
+    await appendEvents(root, view.id, [{ e: 'seen' }]);
+    return (
+        'New from another window of the operator, act on it now, also for agents already at work: ' +
+        news.map((r) => `${r.id} "${r.text}"`).join('; ')
+    );
 }
 
 async function takeOverLine(root: string, id: string): Promise<string | null> {

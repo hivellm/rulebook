@@ -857,6 +857,36 @@ describe('the way the operator works', () => {
         expect(await stop(B, 'done for now')).toContain('port the parser');
     });
 
+    it('tells a session what another window put into its journal, once, also between prompts', async () => {
+        await prompt(A, 'make the cover');
+        await checkpoint(ROOT, {
+            session: A,
+            add: ['the title goes to the footer'],
+            outside: true,
+        });
+        const notice = () =>
+            fire('UserPromptSubmit', A, {
+                prompt: '<task-notification>\n<task-id>x</task-id>\n</task-notification>',
+            });
+        expect(await notice()).toContain('r2 "the title goes to the footer"');
+        expect(await notice()).toBeNull();
+    });
+
+    it('keeps the list of what is still to do beside the journal, newest first', async () => {
+        const todo = (id: string) =>
+            JSON.parse(files.get(`${ROOT}/.rulebook/sessions/${id}.todo.json`)!).open;
+        await prompt(A, 'make the cover');
+        await checkpoint(ROOT, { session: A, add: ['order paper', 'r1: first draft'] });
+        expect(todo(A)).toMatchObject([
+            { id: 'r2', text: 'order paper', typed: false },
+            { id: 'r1', text: 'make the cover', typed: true, now: 'first draft' },
+        ]);
+        await resumeSession(ROOT, { session: B, from: A });
+        expect(todo(B)).toMatchObject([{ typed: false }, { text: 'make the cover', typed: true }]);
+        await checkpoint(ROOT, { session: B, done: ['r1', 'r2'] });
+        expect(todo(B)).toEqual([]);
+    });
+
     it('leaves a session alone that a script started: its last message is the result', async () => {
         const transcript_path = `${ROOT}/t/p.jsonl`;
         await fire('UserPromptSubmit', A, { prompt: 'the wing looks bad', transcript_path });
