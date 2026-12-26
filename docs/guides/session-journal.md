@@ -68,6 +68,10 @@ while it is open. Tell the agent that the window is abandoned and it can resume 
 ```bash
 rulebook session list          # last 14 days, with open requests (--all for every session)
 rulebook session show <id>     # requests, agents, checkpoints and last message
+
+# For agents without the rulebook_session tool, or with one older than 8.0.0:
+rulebook session checkpoint <id> --add "…" --done "r3: outcome" --summary "state, next step"
+rulebook session resume <other id> --session <this id>
 ```
 
 | `rulebook_session` action | Parameters |

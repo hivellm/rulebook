@@ -476,6 +476,28 @@ sessionCommand
         process.exitCode = await sessionShowCommand(id);
     });
 
+const repeatable = (value: string, previous: string[] = []): string[] => [...previous, value];
+
+sessionCommand
+    .command('checkpoint <id>')
+    .description('Record progress in a session (its id, a prefix, or any label for a new one)')
+    .option('--add <request>', 'Register a request (repeatable)', repeatable)
+    .option('--done <rN: outcome>', 'Close a request (repeatable)', repeatable)
+    .option('--summary <text>', 'Current state and next step')
+    .action(async (id: string, options: { add?: string[]; done?: string[]; summary?: string }) => {
+        const { sessionCheckpointCommand } = await import('./cli/commands/session.js');
+        process.exitCode = await sessionCheckpointCommand(id, options);
+    });
+
+sessionCommand
+    .command('resume <from>')
+    .description('Move the open work of session <from> into another one and print what it left')
+    .requiredOption('--session <id>', 'The session that takes the work over')
+    .action(async (from: string, options: { session: string }) => {
+        const { sessionResumeCommand } = await import('./cli/commands/session.js');
+        process.exitCode = await sessionResumeCommand(from, options);
+    });
+
 // Changelog fragments (v7.7, issue #33): one file per change, collected at
 // release, so parallel branches never edit the same CHANGELOG.md lines.
 const changelogCommand = program

@@ -1,20 +1,25 @@
 /**
- * `rulebook session list|show` — the operator's view of the session journal
- * (docs/guides/session-journal.md). Read-only; each command returns its exit code.
+ * `rulebook session list|show|checkpoint|resume` — the session journal from a
+ * shell (docs/guides/session-journal.md): the operator's view of it, and the
+ * agent's way in where the `rulebook_session` tool is missing or older than v8.
+ * Each command returns its exit code.
  */
 
 import chalk from 'chalk';
 import {
     agentLabel,
+    checkpoint,
     findSession,
     listSessions,
     oneLine,
     openRequests,
+    resumeSession,
     sessionState,
     shortId,
     systemProbe,
     RECENT_DAYS,
     type SessionState,
+    type SessionView,
 } from '../../core/sessions/journal.js';
 
 export interface SessionCommandDeps {
@@ -49,6 +54,47 @@ export async function sessionListCommand(
         for (const r of open) log(`    ${r.id}  ${oneLine(r.text, 100)}`);
     }
     return 0;
+}
+
+function logOpen(view: SessionView, log: (line: string) => void): void {
+    const open = openRequests(view);
+    log(`Session ${shortId(view.id)}: ${open.length} open request(s)`);
+    for (const r of open) log(`  ${r.id}  ${oneLine(r.text, 200)}`);
+}
+
+export async function sessionCheckpointCommand(
+    session: string,
+    options: { add?: string[]; done?: string[]; summary?: string },
+    deps: SessionCommandDeps = {}
+): Promise<number> {
+    const log = deps.log ?? console.log;
+    try {
+        const { summary: note, ...rest } = options;
+        const root = deps.projectRoot ?? process.cwd();
+        logOpen(await checkpoint(root, { session, note, ...rest }), log);
+        return 0;
+    } catch (error) {
+        log(chalk.red(error instanceof Error ? error.message : String(error)));
+        return 1;
+    }
+}
+
+export async function sessionResumeCommand(
+    from: string,
+    options: { session: string },
+    deps: SessionCommandDeps = {}
+): Promise<number> {
+    const log = deps.log ?? console.log;
+    const root = deps.projectRoot ?? process.cwd();
+    try {
+        const result = await resumeSession(root, { session: options.session, from });
+        logOpen(result.session, log);
+    } catch (error) {
+        log(chalk.red(error instanceof Error ? error.message : String(error)));
+        return 1;
+    }
+    log('');
+    return sessionShowCommand(from, deps);
 }
 
 export async function sessionShowCommand(

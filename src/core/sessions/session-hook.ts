@@ -57,7 +57,12 @@ export async function sessionHook(
     const id = str(input.session_id);
     const root = ctx.projectRoot;
     if (!id || !journalEnabled(root, ctx.config)) return null;
-    const record = (...events: JournalEvent[]): Promise<void> => appendEvents(root, id, events);
+    // A session that was open before the hooks were installed never fired
+    // SessionStart: its first event, whichever it is, records the start.
+    const record = async (...events: JournalEvent[]): Promise<void> => {
+        const known = (await readSession(root, id))?.source !== undefined;
+        await appendEvents(root, id, known ? events : [start('late'), ...events]);
+    };
     const start = (source: string): JournalEvent => ({
         e: 'start',
         source,
@@ -67,7 +72,7 @@ export async function sessionHook(
 
     switch (input.hook_event_name) {
         case 'SessionStart': {
-            await record(start(str(input.source) || 'startup'));
+            await appendEvents(root, id, [start(str(input.source) || 'startup')]);
             const view = await readSession(root, id);
             if (!view) return null;
             const others = (await listSessions(root)).filter((s) => s.view.id !== view.id);
@@ -77,11 +82,12 @@ export async function sessionHook(
             // Notifications and agent messages are not requests of the operator.
             const prompt = classifiablePrompt(str(input.prompt));
             if (prompt === null || str(input.agent_id)) return null;
-            const known = (await readSession(root, id)) !== null;
             const request = requestEvent(prompt, { auto: true });
-            await record(...(known ? [] : [start('late')]), request);
+            await record(request);
             const view = await readSession(root, id);
-            const text = view && (await promptContext(view, request.key, !known));
+            // No SessionStart told this session its id: the first prompt does.
+            const announce = view?.source === 'late' && view.requests.length === 1;
+            const text = view && (await promptContext(view, request.key, announce));
             return text ? context('UserPromptSubmit', text) : null;
         }
         case 'SubagentStart':

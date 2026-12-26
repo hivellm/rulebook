@@ -66,6 +66,8 @@ export interface SessionView {
     id: string;
     startedAt: string;
     lastAt: string;
+    /** Source of the last start; absent until one is recorded. */
+    source?: string;
     pid?: number;
     transcript?: string;
     /** `SessionEnd` reason; absent while the session goes on, or after a crash. */
@@ -172,6 +174,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         if (event.e !== 'end' && event.e !== 'moved') view.ended = undefined;
         switch (event.e) {
             case 'start':
+                view.source = event.source;
                 view.pid = event.pid;
                 view.transcript = event.transcript ?? view.transcript;
                 // Compaction keeps the process and its agents; every other start is a new one.

@@ -68,7 +68,12 @@ import {
     type ProcessProbe,
 } from '../src/core/sessions/journal';
 import { sessionHook, SESSION_HOOK_EVENTS } from '../src/core/sessions/session-hook';
-import { sessionListCommand, sessionShowCommand } from '../src/cli/commands/session';
+import {
+    sessionCheckpointCommand,
+    sessionListCommand,
+    sessionResumeCommand,
+    sessionShowCommand,
+} from '../src/cli/commands/session';
 import { registerV7Tools } from '../src/mcp/tools/v7-tools';
 import type { ToolContext } from '../src/mcp/tools/context';
 
@@ -166,6 +171,14 @@ describe('requests', () => {
         expect((await readSession(ROOT, A))!.agents[0].status).toBe('running');
         await stop(A, 'x', [{ id: 'shell1', type: 'shell' }]);
         expect((await readSession(ROOT, A))!.agents[0].status).toBe('done');
+    });
+
+    it('a session open before the hooks were installed still learns its id', async () => {
+        await stop(A, 'x', []);
+        expect((await readSession(ROOT, A))!.pid).toBe(LIVE_PID);
+        expect(await prompt(A, 'first')).toContain('session journal "aaaaaaaa": this prompt is r1');
+        await stop(A);
+        expect(await prompt(A, 'second')).toBeNull();
     });
 
     it('never stores a credential', async () => {
@@ -368,5 +381,18 @@ describe('rulebook_session and rulebook session', () => {
         expect(lines.join('\n')).toContain('1 request(s), 1 open');
         expect(lines.join('\n')).toContain('[ ] r1  port the parser');
         expect(await sessionShowCommand('nope', deps)).toBe(1);
+    });
+
+    it('the CLI records progress and takes a session over', async () => {
+        await prompt(A, 'port the parser');
+        const lines: string[] = [];
+        const deps = { projectRoot: ROOT, log: (l: string) => void lines.push(l) };
+        expect(await sessionCheckpointCommand('aaaa', { add: ['docs'] }, deps)).toBe(0);
+        expect(await sessionResumeCommand('aaaa', { session: B }, deps)).toBe(0);
+        expect(await openTexts(B)).toEqual(['port the parser', 'docs']);
+        expect(await sessionCheckpointCommand(B, { done: ['r1: ported'] }, deps)).toBe(0);
+        expect(await openTexts(B)).toEqual(['docs']);
+        expect(await sessionResumeCommand('aaaa', { session: B }, deps)).toBe(1);
+        expect(await sessionCheckpointCommand(B, {}, deps)).toBe(1);
     });
 });
