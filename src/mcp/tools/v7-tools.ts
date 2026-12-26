@@ -627,17 +627,21 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             const gather = args.learned?.length
                 ? await consolidationLine(root, await readLearningConfig(root))
                 : null;
+            const lessons = await journal.briefWork(root, view, args.add ?? []);
             const hint = [journal.checkpointHint(view, args), gather].filter(Boolean).join(' ');
             return ok({
                 session: view.id,
                 open: open(view),
                 kept: kept(view),
                 ...(hint ? { hint } : {}),
+                ...(lessons ? { lessons } : {}),
             });
         }
         if (!args.from) return fail('resume requires from: the session to continue');
         const r = await journal.resumeSession(root, { session: args.session, from: args.from });
+        const lessons = await journal.briefWork(root, r.session);
         return ok({
+            ...(lessons ? { lessons } : {}),
             session: r.session.id,
             open: open(r.session),
             kept: kept(r.session),

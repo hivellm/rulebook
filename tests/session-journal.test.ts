@@ -683,6 +683,28 @@ describe('checkpoint', () => {
         expect(await prompt(A, 'a asa ta dura')).toContain('A wing is taut skin');
     });
 
+    it('work noted or taken over brings the lessons its own words name', async () => {
+        files.set(
+            `${ROOT}/.rulebook/rulebook.json`,
+            '{"learning":{"lessons":["Docs/Lessons"],"words":{"concept":["concepts"]}}}'
+        );
+        files.set(
+            `${ROOT}/Docs/Lessons/concept-hands.md`,
+            '# Hands lie on the thigh\n\n**Check.** Thumb side in front.\n'
+        );
+        const lines: string[] = [];
+        const deps = { projectRoot: ROOT, log: (l: string) => void lines.push(l) };
+        await prompt(A, 'where are my mannequins?');
+        await sessionCheckpointCommand(A, { add: ['r1: concepts v1 refused'] }, deps);
+        expect(lines.join('\n')).toContain('Hands lie on the thigh → check: Thumb side in front.');
+        lines.length = 0;
+        await sessionCheckpointCommand(A, { add: ['r1: concepts v2 ready'] }, deps);
+        expect(lines.join('\n')).not.toContain('Hands lie');
+        await sessionResumeCommand(A, { session: B }, deps);
+        expect(lines.join('\n')).toContain('Hands lie on the thigh');
+        expect((await readSession(ROOT, B))!.briefed).toEqual(['concept']);
+    });
+
     it('a prompt that names a technique brings its checks, once until compaction', async () => {
         files.set(
             `${ROOT}/.rulebook/learnings/x.metadata.json`,

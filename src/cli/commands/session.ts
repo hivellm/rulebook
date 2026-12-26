@@ -10,6 +10,7 @@ import { consolidationLine } from '../../core/tasks/consolidation.js';
 import { readLearningConfig } from '../../core/tasks/project-lessons.js';
 import {
     agentLabel,
+    briefWork,
     checkpoint,
     checkpointHint,
     currentText,
@@ -130,6 +131,8 @@ export async function sessionCheckpointCommand(
             ? await consolidationLine(root, await readLearningConfig(root))
             : null;
         if (gather) log(chalk.yellow(gather));
+        const lessons = await briefWork(root, view, add ?? []);
+        if (lessons) log(lessons);
         return 0;
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));
@@ -147,6 +150,8 @@ export async function sessionResumeCommand(
     try {
         const result = await resumeSession(root, { session: options.session, from });
         logOpen(result.session, log);
+        const lessons = await briefWork(root, result.session);
+        if (lessons) log(lessons);
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));
         return 1;

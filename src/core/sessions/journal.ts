@@ -5,6 +5,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { redactSecrets } from '../typesafe/client.js';
 import type { LearningSignal } from '../tasks/learning-loop.js';
+import { promptTechniques } from '../tasks/techniques.js';
 
 /**
  * Session journal (v8): `.rulebook/sessions/<session-id>.jsonl`, one
@@ -837,6 +838,24 @@ export async function resumeSession(
     await appendEvents(root, id, events);
     await appendEvents(root, from.id, [{ e: 'moved', to: id }]);
     return { from, state, agents, session: (await readSession(root, id))! };
+}
+
+/**
+ * The lessons of the techniques that work names in the agent's own words. The operator
+ * says "go on"; the agent writes "concept refused, new texts ready", and there the known
+ * mistakes of concepts have to arrive, not after the operator found one again.
+ */
+export async function briefWork(
+    root: string,
+    view: SessionView,
+    texts: readonly string[] = openRequests(view).map((r) => `${r.text}\n${r.now ?? ''}`)
+): Promise<string | null> {
+    const technique = texts.length
+        ? await promptTechniques(root, texts.join('\n'), view.briefed)
+        : null;
+    if (!technique) return null;
+    await appendEvents(root, view.id, [{ e: 'brief', names: technique.names }]);
+    return technique.text;
 }
 
 /** The session a transcript was copied from: Claude Code names it on each copied line. */

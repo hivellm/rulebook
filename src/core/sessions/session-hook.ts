@@ -3,6 +3,7 @@ import {
     adoptPrefixJournal,
     agentLabel,
     appendEvents,
+    briefWork,
     copiedFrom,
     currentText,
     isUnfinished,
@@ -458,10 +459,11 @@ export async function startContext(
 async function takeOverLine(root: string, id: string): Promise<string | null> {
     const view = await readSession(root, id);
     const from = view && (await takeOver(root, view));
+    if (!from) return null;
+    const lessons = await briefWork(root, (await readSession(root, id)) ?? view);
     return (
-        from &&
         `This conversation went on from session "${shortId(from.id)}": its open requests and kept facts are in this session now, ` +
-            `under new numbers: \`rulebook session show ${shortId(id)}\`.`
+        `under new numbers: \`rulebook session show ${shortId(id)}\`.${lessons ? `\n${lessons}` : ''}`
     );
 }
 

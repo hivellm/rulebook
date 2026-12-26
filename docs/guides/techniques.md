@@ -28,7 +28,9 @@ in time, its own skill.
 
 At session start the agent is told which techniques the project has. When your
 prompt names one ("prepare the release"), its checks and references come along
-with the prompt, once per session and again after compaction. Name techniques
+with the prompt, once per session and again after compaction. The same happens
+when the agent notes work in a checkpoint or takes over another session: you say
+"go on", its own note says what kind of work that is. Name techniques
 with the words you use when you ask for that work. Both come from the
 [session journal](session-journal.md) hook; without it, the names are in
 `rulebook_session {action:"start"}` and the agent has to ask for the brief.
