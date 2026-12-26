@@ -14,8 +14,8 @@ export interface TodoItem {
   /** The operator's own words, as opposed to a step the agent registered. */
   readonly typed: boolean
   readonly title?: string
-  /** Where it stands, in the agent's words. */
-  readonly now?: string
+  /** All that was said about it, in the agent's words. */
+  readonly said?: string
   readonly waiting?: string
 }
 

@@ -98,6 +98,8 @@ export interface SessionRequest {
     from?: string;
     /** Where it stands in the agent's words; `text` keeps the operator's. */
     now?: string;
+    /** All that was said about it: the agent is named once, later news leaves it out. */
+    said: string;
     /** When something was last said about it. */
     newsAt?: string;
     /** What the operator still has to answer, or `session <name>: what it owes`. */
@@ -352,6 +354,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     ...(event.title ? { title: event.title } : {}),
                     ...(event.from ? { from: event.from } : {}),
                     ...(event.now ? { now: event.now } : {}),
+                    said: event.now ?? '',
                     ...(event.waiting ? { waiting: event.waiting } : {}),
                     ...(signal ? { signal } : {}),
                 });
@@ -361,6 +364,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 const request = view.requests.find((r) => r.id === event.id);
                 if (!request) break;
                 request.now = event.text;
+                request.said += `\n${event.text}`;
                 request.newsAt = event.t;
                 if (waitsForSession(request)) request.waiting = undefined; // the news it waited for
                 request.auto = false; // registered as work: the end of a turn does not close it
@@ -608,6 +612,7 @@ export async function writeTodo(root: string, view: SessionView): Promise<void> 
             typed: r.typed,
             at: r.at,
             ...(r.title ? { title: r.title } : {}),
+            ...(r.said ? { said: r.said } : {}),
             ...(waitsForSession(r) ? { now: r.waiting } : r.now ? { now: r.now } : {}),
             ...(r.waiting && !waitsForSession(r) ? { waiting: r.waiting } : {}),
         }));
@@ -785,12 +790,15 @@ async function agentCard(
  */
 function isOn(request: SessionRequest, card: AgentCard): boolean {
     if (new RegExp(`\\b${request.id}\\b`).test(card.description ?? '')) return true;
-    if (!card.name || !request.now) return false;
+    if (!card.name) return false;
     const name = card.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // A plain word ("cover") is a name only after "agent".
     const before = card.name.includes('-') ? '(?:^|[^\\w-])' : '\\bagente? ';
-    return new RegExp(`${before}${name}(?![\\w-])`, 'i').test(request.now);
+    return new RegExp(`${before}${name}(?![\\w-])`, 'i').test(request.said);
 }
+
+/** Said to wait, with the reason: nobody on it is no news. */
+const ON_PURPOSE = /^(nobody|no agent|after|waits?)\b/i;
 
 export interface Returned {
     label: string;
@@ -830,6 +838,7 @@ export async function agentWork(
     const alone = free.filter(
         (r) =>
             working.length > 0 &&
+            !ON_PURPOSE.test(r.now ?? '') &&
             Date.now() - Date.parse(r.at) >= TO_ASSIGN_MS &&
             !returned.some((b) => b.requests.includes(r))
     );

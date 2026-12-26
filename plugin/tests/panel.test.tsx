@@ -37,7 +37,7 @@ const TODO = {
     { id: 'r40', text: 'publish', typed: true, waiting: 'May I publish?' },
     { id: 'r41', text: 'move the message to the footer', typed: true, title: 'Footer bar' },
     { id: 'r42', text: 'paint the cover', typed: true },
-    { id: 'r43', text: 'port the grammar', typed: true, now: 'agent parser does it' },
+    { id: 'r43', text: 'port the grammar', typed: true, said: 'agent parser does it\nhalf way' },
     ...Array.from({ length: 20 }, (_, i) => request(i + 1)),
   ],
   done: [{ id: 'r39', text: 'new cover' }],

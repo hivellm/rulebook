@@ -36,10 +36,10 @@ const cut = (text: string, max: number): string => {
 /** The same rule as `isOn` in Rulebook's journal.ts. */
 function isOn(item: TodoItem, agent: AgentRow): boolean {
   if (new RegExp(`\\b${item.id}\\b`).test(agent.task)) return true
-  if (agent.name === '' || item.now === undefined) return false
+  if (agent.name === '' || item.said === undefined) return false
   const name = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const before = agent.name.includes('-') ? '(?:^|[^\\w-])' : '\\bagente? '
-  return new RegExp(`${before}${name}(?![\\w-])`, 'i').test(item.now)
+  return new RegExp(`${before}${name}(?![\\w-])`, 'i').test(item.said)
 }
 
 const nameOf = (item: TodoItem): string => cut(item.title ?? item.text, 110)

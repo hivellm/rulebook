@@ -966,6 +966,8 @@ describe('the way the operator works', () => {
         await send('ag1', { name: 'layout', description: 'r1: new layout' });
         await send('ag2', { name: 'horse-mane', description: 'the mane' });
         await checkpoint(ROOT, { session: A, add: ['r3: horse-mane combs it'] });
+        // Later news does not name the agent again.
+        await checkpoint(ROOT, { session: A, add: ['r3: four points sent back'] });
         // Just asked for: it may still get its agent.
         expect(await stop(A, 'both at work', [at('ag1'), at('ag2')])).toBeNull();
 
@@ -974,6 +976,8 @@ describe('the way the operator works', () => {
         const held = (await stop(A, 'opened', [at('ag1'), at('ag2')]))!;
         expect(held).toMatch(/nobody is on: r2 "paint the saddle"\. For/);
         expect(await stop(A, 'it comes next', [at('ag1'), at('ag2')])).toBeNull(); // asked once
+        await checkpoint(ROOT, { session: A, add: ['r2: after the mane'] });
+        expect(await prompt(A, 'and now')).not.toContain('Nobody is on');
 
         await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message: 'All done.' });
         const note = '<task-notification><task-id>ag1</task-id></task-notification>';
