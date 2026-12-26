@@ -43,10 +43,12 @@ export async function consolidationLine(
         (config.remind === false ? [] : (config.consolidate ?? [])).map(async (place) => {
             const since = await lastChange(root, place, git);
             if (!since) return null;
-            const args = ['log', `--since=${since}`, '--name-only', '--format=', '--', ...lessons];
+            // Each folder in its own repository too: the lessons may live in the shared one.
+            const args = ['log', `--since=${since}`, '--name-only', '--format=', '--', '.'];
+            const logs = await Promise.all(lessons.map((l) => git(path.join(root, l), args)));
             const files = new Set(
-                ((await git(root, args)) ?? '')
-                    .split('\n')
+                logs
+                    .flatMap((log) => (log ?? '').split('\n'))
                     .filter((f) => f.endsWith('.md') && !/(^|\/)(readme|index)\.md$/i.test(f))
             );
             return files.size >= ENOUGH
