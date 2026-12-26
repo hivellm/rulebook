@@ -168,6 +168,15 @@ describe('requests', () => {
         expect(lines.join('\n')).toMatch(/\[\?\] r1 .*waits for the operator: push to main\?/);
     });
 
+    it('takes a question without an id as a request that waits', async () => {
+        await checkpoint(ROOT, { session: A, add: ['clean up'], wait: ['delete the 69 files?'] });
+        const view = (await readSession(ROOT, A))!;
+        expect(view.requests[1]).toMatchObject({ id: 'r2', waiting: 'delete the 69 files?' });
+        expect(await prompt(A, 'hello')).toContain(
+            'r2 "delete the 69 files?" (waits for the operator).'
+        );
+    });
+
     it('refuses to wait without a question, or on a request that is unknown or closed', async () => {
         await checkpoint(ROOT, { session: A, add: ['x'], done: [] });
         for (const wait of ['r1', 'r7: when?', 'k1: when?']) {

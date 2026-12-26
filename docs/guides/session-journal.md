@@ -55,6 +55,7 @@ request, is a new request.
 An approval or a choice that only you can give is not unfinished work. The agent
 marks it with `wait:["r3: push to main?"]`: the request stays open past the end of
 the turn, is shown as waiting for you, and moves along with `resume`. `done` closes it.
+A question that belongs to no request goes in without an id: `wait:["delete the old files?"]`.
 
 ### What stays valid
 

@@ -617,7 +617,7 @@ export interface CheckpointInput {
     add?: string[];
     /** `r3` or `r3: outcome`; `k2` drops a kept fact. */
     done?: string[];
-    /** `r3: what the operator has to answer`; also for a request of this same call. */
+    /** `r3: what the operator has to answer`, also for a request of this same call; or a question alone. */
     wait?: string[];
     keep?: string[];
     /** `r3: what was learned, file`; without an id it answers for all that is due. */
@@ -691,6 +691,11 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
     }
     for (const entry of input.wait ?? []) {
         const match = entry.trim().match(DONE_ENTRY);
+        if (!match && entry.trim()) {
+            // A question of its own: the agent need not guess the id it will get.
+            events.push(requestEvent(entry, { waiting: storedText(entry, Infinity) }));
+            continue;
+        }
         const needs = match?.[2]?.trim();
         const known = match && /^r/i.test(match[1]) && Number(match[1].slice(1)) <= requests;
         if (!known || !needs) {

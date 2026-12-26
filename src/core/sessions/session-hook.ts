@@ -254,7 +254,11 @@ export function requestList(requests: readonly SessionRequest[]): string {
     const shown = listed.map(
         (r) =>
             `${r.id} "${oneLine(currentText(r), REQUEST_CHARS)}"` +
-            (r.waiting ? ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})` : '')
+            (r.waiting
+                ? r.waiting === r.text
+                    ? ' (waits for the operator)'
+                    : ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})`
+                : '')
     );
     const more = requests.length - shown.length;
     return shown.join('; ') + (more > 0 ? ` (+${more} more)` : '');

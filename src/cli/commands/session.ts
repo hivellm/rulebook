@@ -55,8 +55,10 @@ const STATE_COLOR: Record<SessionState, (s: string) => string> = {
     interrupted: chalk.yellow,
 };
 
-const waits = (r: { waiting?: string }): string =>
-    r.waiting ? chalk.yellow(` (waits for the operator: ${r.waiting})`) : '';
+const waits = (r: { text: string; waiting?: string }): string => {
+    if (!r.waiting) return '';
+    return chalk.yellow(` (waits for the operator${r.waiting === r.text ? '' : `: ${r.waiting}`})`);
+};
 
 /** `2 open`, or `2 open (1 waits for the operator)`. */
 function openCount(view: SessionView): string {
