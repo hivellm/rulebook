@@ -420,6 +420,9 @@ describe('checkpoint', () => {
             ['r7: unknown id', undefined],
         ]);
         expect(await prompt(A, 'next')).toContain('r1 "form done, bake missing"');
+        const loose = await checkpoint(ROOT, { session: A, add: ['r1 bake done'] });
+        expect(loose.requests[0].now).toBe('bake done');
+        await checkpoint(ROOT, { session: A, add: ['r1: form done, bake missing'] });
 
         const moved = await resumeSession(ROOT, { session: B, from: A });
         expect(moved.session.requests[0]).toMatchObject({

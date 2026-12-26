@@ -437,7 +437,8 @@ export function keptHint(view: SessionView): string | null {
     if (count <= MANY_KEPT) return null;
     return (
         `${count} facts are kept: drop those that no longer hold (done:["k2"]). ` +
-        'keep is for rules and decisions; news on a request goes to add:["r3: state"].'
+        'keep is for rules and decisions. News on a request: add:["r3: state"] with its id; ' +
+        'without one it becomes a new request. Other progress: summary.'
     );
 }
 
@@ -547,6 +548,8 @@ export async function agentLabel(
 }
 
 const DONE_ENTRY = /^([rk]\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;
+/** News on a request; agents also write it without the colon ("r47 light done"). */
+const NEWS_ENTRY = /^(r\d+)(?:\s*[:—–-]\s*|\s+)([\s\S]+)$/i;
 
 export interface CheckpointInput {
     session: string;
@@ -589,9 +592,9 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
     const restated = new Set<string>();
     for (const text of input.add ?? []) {
         if (!text.trim()) continue;
-        const match = text.trim().match(DONE_ENTRY);
+        const match = text.trim().match(NEWS_ENTRY);
         const id = match?.[1].toLowerCase();
-        const known = match?.[2]?.trim() && existing?.requests.some((r) => r.id === id && r.open);
+        const known = match && existing?.requests.some((r) => r.id === id && r.open);
         // The second "r3: …" of one call is another part of r3, not a newer state of it.
         if (known && id && !restated.has(id)) {
             restated.add(id);
