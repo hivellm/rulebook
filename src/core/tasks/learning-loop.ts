@@ -21,9 +21,9 @@ const NOT = '(n|nao|nem)';
 const ASKED =
     /\b(documentac\w*|manual|anota|registra|vira (uma )?skill|(update|fix) the (docs|documentation|rules|manual)|(write|note) (this|that|it) down|document (this|that|it))\b/;
 
-/** Only a statement: "does it never end?" is no rule. */
+/** Only a statement: "does it never end?" is no rule, "it was never sent" a report. */
 const RULE =
-    /\b(diretiv\w*|diretriz\w*|(sempre|toda vez) (q|que)|(e|ser|fala|faz|usa\w*|comita\w*) sempre|nunca|jamais|como (uma )?regra|na (sua )?memoria|de agora em diante|from now on|always|never|every time)\b/;
+    /\b(diretiv\w*|diretriz\w*|(sempre|toda vez) (q|que)|(e|ser|fala|faz|usa\w*|comita\w*) sempre|(nunca|jamais)(?! (foi|foram|era|acab\w*|termin\w*|cheg\w*|teve|tive\w*|vi|consegu\w*|funcion\w*)\b)|como (uma )?regra|na (sua )?memoria|de agora em diante|from now on|always|never(?! (was|been|got|ends?|finish\w*|work(s|ed)|saw|had)\b)|every time)\b/;
 
 const CORRECTION = new RegExp(
     '\\b(' +
