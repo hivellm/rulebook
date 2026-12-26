@@ -35,7 +35,7 @@ const CORRECTION = new RegExp(
             `${NOT} (e|era) (pra|para|pro|pros|pras)`,
             `${NOT} (to )?(gostei|gostando|curti)`,
             `${NOT} (ficou|ta|tao|esta) (\\w+ )?(bom|boa|legal|certo|natural)`,
-            `${NOT} \\w+ (certo|direito)`,
+            `${NOT} \\w+ (certo|direito)|${NOT} (resolveu|corrigiu|adiantou|mudou nada)`,
             'err(o|os|inhos?|ad[oa]s?|adamente)|defeitos?|caroco\\w*|distorc(ao|oes)|distorcid[oa]s?|deformac\\w*|pessim\\w*',
             // "tem q deixar o titulo menor", "faz uma capa mais alegre neh"
             '(tem|tinha) (q|que) (deixar|melhorar|arrumar|corrigir|consertar|ajustar|detalhar|refazer|mudar|tirar|aumentar|diminuir)',
@@ -65,7 +65,7 @@ const STILL = /\bainda (n|nao|ta|tao|esta)\b|\bstill (not|broken|wrong|doesn't|d
 const ACCEPTED = new RegExp(
     '\\b(' +
         [
-            `${STATE} (bom|boa|otim[oa]|excelente|perfeit[oa]|incrivel|incriveis|maravilhos[oa]|show|foda|lind[oa]|bonit[oa]|bacana|legal|top|animal|do caralho)`,
+            `${STATE} (bom|boa|otim[oa]|excelente|perfeit[oa]|incrivel|incriveis|maravilhos[oa]|show|foda(?! (de|pra|d) )|lind[oa]|bonit[oa]|bacana|legal|top|animal|do caralho)`,
             'perfeit[oa]|parabens|aprovad[oa]|aprovei|aprovando|gostei|adorei|amei|curti|mandou bem',
             'looks (good|great|perfect)|perfect|approved|well done|great job|love it',
         ].join('|') +
