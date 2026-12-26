@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T19-49-22-a-hold-that-ignores-what-the-operator-typed-test-it-with-several-requests-open",
+  "title": "A hold that ignores what the operator typed: test it with several requests open",
+  "content": "Cause: the end of a turn clears auto on every open prompt when more than one is pending, so code after the turn event cannot find the typed prompt by auto. Fix: read view.lastPrompt.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T19:49:22.433Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T19:49:22.433Z",
+  "technique": "observe-sessions",
+  "check": "A test of a rule about the last prompt has at least two open prompts before it",
+  "proven": true
+}
