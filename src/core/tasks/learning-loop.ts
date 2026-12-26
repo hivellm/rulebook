@@ -28,7 +28,7 @@ const RULE =
 const CORRECTION = new RegExp(
     '\\b(' +
         [
-            'errad[oa]s?',
+            'errad[oa]s?|exager(ou|ad[oa]s?|aram)',
             `${NOT} (pode|podem|podemos) (mais |voltar a )?(acontecer|ter|ser)`,
             'jamais|nunca mais',
             `(ja|eu) (te )?(falei|disse|pedi)|${NOT} (te )?(mandei|pedi)`,

@@ -27,6 +27,7 @@ describe('learningSignal', () => {
         ['ta sem relevo, com uns caroco estranho', 'correction'],
         ['tem distorcoes na coxa dela', 'correction'],
         ['erro no sinto', 'correction'],
+        ['acho q exagerou um pouco, deixa mais parecido com o da unreal', 'correction'],
         ['unhas tao pessimas', 'correction'],
         ['poh faz umas unhas mais malignas neh', 'correction'],
         ['tem q detalhar os cotovelos', 'correction'],
