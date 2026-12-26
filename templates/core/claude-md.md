@@ -45,9 +45,9 @@ Main session never does the work itself (own edits: changelog fragments, commits
 Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits. See `.rulebook/specs/orchestration.md`.
 
 ## Session continuity
-Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line:
+Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`; it survives a crash, `/clear` or a new session. Your part, `rulebook_session` with the `session` id from the journal line (tool without `checkpoint`? `rulebook session --help`):
 - Several requests in one prompt, or work left for later: `checkpoint` with `add`, one entry each. Multi-phase work also gets a `rulebook_task`.
-- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step).
+- After each hand-back, decision or commit: `checkpoint` with `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours.
 - Told that requests are open? Finish or close them; the operator never has to repeat one.
 - Unfinished session and the operator says continue: `resume`, check the disk, go on. No handoff files.
 

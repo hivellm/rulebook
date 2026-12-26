@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Session journal.** Claude Code hooks record every prompt (as a request `r1`, `r2`, …), subagent and turn in `.rulebook/sessions/<session-id>.jsonl`: one append-only file per session, flushed to disk at each event, git-ignored. Overlapping requests stay open and are recalled on every prompt until closed; a lone prompt closes with its turn. The hooks never block and do not run on tool calls. Guide: `docs/guides/session-journal.md`.
-- **Continue any session from another.** A new session is told what others left unfinished (crash, power cut, `/clear`, change of account); `rulebook_session {action:"resume", session, from}` moves the open work over with its checkpoints, agent reports and transcript path. `{action:"checkpoint", session, add?, done?, summary?}` records progress; `start` lists `unfinishedSessions`.
+- **Continue any session from another.** A new session is told what others left unfinished (crash, power cut, `/clear`, change of account); `rulebook_session {action:"resume", session, from}` moves the open work over with its checkpoints, agent reports and transcript path. `{action:"checkpoint", session, add?, done?, keep?, summary?}` records progress, and `keep` the rules and decisions the next session needs; `start` lists `unfinishedSessions`.
 - **`rulebook session list [--all]`, `show <id>`, `checkpoint <id>` and `resume <from> --session <id>`.**
 
 ### Changed

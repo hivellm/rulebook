@@ -561,6 +561,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             from?: string;
             add?: string[];
             done?: string[];
+            keep?: string[];
             summary?: string;
         }
     ): Promise<ToolResult> {
@@ -572,20 +573,24 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
         const journal = await import('../../core/sessions/journal.js');
         const open = (view: import('../../core/sessions/journal.js').SessionView) =>
             journal.openRequests(view).map((r) => ({ id: r.id, text: r.text }));
+        const kept = (view: import('../../core/sessions/journal.js').SessionView) =>
+            journal.keptFacts(view).map((k) => ({ id: k.id, text: k.text }));
         if (args.action === 'checkpoint') {
             const view = await journal.checkpoint(root, {
                 session: args.session,
                 add: args.add,
                 done: args.done,
+                keep: args.keep,
                 note: args.summary,
             });
-            return ok({ session: view.id, open: open(view) });
+            return ok({ session: view.id, open: open(view), kept: kept(view) });
         }
         if (!args.from) return fail('resume requires from: the session to continue');
         const r = await journal.resumeSession(root, { session: args.session, from: args.from });
         return ok({
             session: r.session.id,
             open: open(r.session),
+            kept: kept(r.session),
             from: {
                 id: r.from.id,
                 state: r.state,
@@ -623,6 +628,10 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 session: z.string().optional().describe('your journal id (any label if none)'),
                 add: z.array(z.string()).optional().describe('checkpoint: new requests'),
                 done: z.array(z.string()).optional().describe('checkpoint: "r3: outcome"'),
+                keep: z
+                    .array(z.string())
+                    .optional()
+                    .describe('checkpoint: rules/decisions that stay valid'),
                 from: z.string().optional().describe('resume: session id'),
                 summary: z.string().optional().describe('end|checkpoint: state, next step'),
                 projectId: projectIdSchema,

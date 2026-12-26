@@ -22,6 +22,7 @@ export const SESSIONS_DIR = path.join('.rulebook', 'sessions');
 export const RECENT_DAYS = 14;
 /** Without a recorded process id, a session counts as active this long after its last event. */
 const NO_PID_ACTIVE_MS = 2 * 60 * 60 * 1000;
+/** Cap for what hooks record (pasted logs, long reports); what the agent writes itself is kept whole. */
 const TEXT_MAX = 4000;
 const SHORT_ID = 8;
 
@@ -31,6 +32,8 @@ export type JournalEvent =
     | { e: 'request'; key: string; text: string; auto?: boolean; from?: string }
     | { e: 'done'; id: string; outcome?: string }
     | { e: 'note'; text: string }
+    /** Something that stays true: a rule of the operator, a decision, whose files are whose. */
+    | { e: 'keep'; text: string }
     | { e: 'agent'; id: string; type: string }
     | { e: 'agent-done'; id: string; result: string }
     /** `running`: ids of the background agents still running, when Claude Code reports them. */
@@ -53,6 +56,13 @@ export interface SessionRequest {
     from?: string;
 }
 
+export interface KeptFact {
+    /** `k1`, `k2`, … */
+    id: string;
+    text: string;
+    open: boolean;
+}
+
 export interface SessionAgent {
     id: string;
     type: string;
@@ -72,9 +82,12 @@ export interface SessionView {
     transcript?: string;
     /** `SessionEnd` reason; absent while the session goes on, or after a crash. */
     ended?: string;
+    /** How many prompts the hooks recorded, as opposed to requests the agent added. */
+    prompts: number;
     requests: SessionRequest[];
     agents: SessionAgent[];
     notes: Array<{ at: string; text: string }>;
+    kept: KeptFact[];
     lastTurn?: string;
     movedTo?: string;
 }
@@ -104,16 +117,18 @@ export function oneLine(text: string, max: number): string {
 }
 
 /** Text as stored: credentials redacted first, then clipped. */
-export function storedText(text: string): string {
+export function storedText(text: string, max = TEXT_MAX): string {
     const clean = redactSecrets(text.trim());
-    return clean.length > TEXT_MAX ? `${clean.slice(0, TEXT_MAX - 1)}…` : clean;
+    return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
 export function requestEvent(
     text: string,
     extra: { auto?: boolean; from?: string } = {}
 ): Extract<JournalEvent, { e: 'request' }> {
-    return { e: 'request', key: randomUUID().slice(0, 8), text: storedText(text), ...extra };
+    // A typed prompt may hold a pasted log; a registered request is what someone must act on.
+    const stored = storedText(text, extra.auto ? TEXT_MAX : Infinity);
+    return { e: 'request', key: randomUUID().slice(0, 8), text: stored, ...extra };
 }
 
 /** Append events and flush them to disk before returning. */
@@ -161,9 +176,11 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         id,
         startedAt: events[0].t,
         lastAt: events[events.length - 1].t,
+        prompts: 0,
         requests: [],
         agents: [],
         notes: [],
+        kept: [],
     };
     const close = (request: SessionRequest, outcome?: string): void => {
         request.open = false;
@@ -183,6 +200,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 }
                 break;
             case 'request':
+                if (event.auto) view.prompts++;
                 view.requests.push({
                     id: `r${view.requests.length + 1}`,
                     key: event.key,
@@ -196,10 +214,19 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             case 'done': {
                 const request = view.requests.find((r) => r.id === event.id);
                 if (request) close(request, event.outcome);
+                const fact = view.kept.find((k) => k.id === event.id);
+                if (fact) fact.open = false;
                 break;
             }
             case 'note':
                 view.notes.push({ at: event.t, text: event.text });
+                break;
+            case 'keep':
+                view.kept.push({
+                    id: `k${view.kept.length + 1}`,
+                    text: event.text,
+                    open: true,
+                });
                 break;
             case 'agent': {
                 const known = view.agents.find((a) => a.id === event.id);
@@ -299,6 +326,8 @@ export function sessionState(view: SessionView, probe: ProcessProbe): SessionSta
 export const openRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open);
 
+export const keptFacts = (view: SessionView): KeptFact[] => view.kept.filter((k) => k.open);
+
 export const openAgents = (view: SessionView): SessionAgent[] =>
     view.agents.filter((a) => a.status !== 'done');
 
@@ -364,6 +393,17 @@ export async function findSession(root: string, idOrPrefix: string): Promise<Ses
 }
 
 /**
+ * A journal started by prefix, before any hook of that session ran, becomes the
+ * session's own: otherwise the hooks would start a second file next to it.
+ */
+export async function adoptPrefixJournal(root: string, id: string): Promise<void> {
+    const own = sessionPath(root, id);
+    const byPrefix = sessionPath(root, shortId(id));
+    if (own === byPrefix || existsSync(own) || !existsSync(byPrefix)) return;
+    await fs.rename(byPrefix, own);
+}
+
+/**
  * What the operator would recognise the agent by. Claude Code keeps the
  * description next to the agent's transcript, a layout it does not document:
  * the type alone is the answer when the file is not there.
@@ -387,13 +427,14 @@ export async function agentLabel(view: SessionView, agent: SessionAgent): Promis
     }
 }
 
-const DONE_ENTRY = /^(r\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;
+const DONE_ENTRY = /^([rk]\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;
 
 export interface CheckpointInput {
     session: string;
     add?: string[];
-    /** `r3` or `r3: outcome`. */
+    /** `r3` or `r3: outcome`; `k2` drops a kept fact. */
     done?: string[];
+    keep?: string[];
     note?: string;
 }
 
@@ -404,7 +445,12 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
     const events: JournalEvent[] = [];
     for (const entry of input.done ?? []) {
         const match = entry.trim().match(DONE_ENTRY);
-        const request = match && existing?.requests.find((r) => r.id === match[1].toLowerCase());
+        const wantedId = match?.[1].toLowerCase();
+        const request =
+            match &&
+            [...(existing?.requests ?? []), ...(existing?.kept ?? [])].find(
+                (r) => r.id === wantedId
+            );
         if (!request) {
             const known = existing ? openRequests(existing).map((r) => r.id) : [];
             throw new Error(
@@ -412,12 +458,15 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
                     ` (open: ${known.join(', ') || 'none'})`
             );
         }
-        const outcome = match[2] ? storedText(match[2]) : undefined;
+        const outcome = match[2] ? storedText(match[2], Infinity) : undefined;
         events.push({ e: 'done', id: request.id, ...(outcome ? { outcome } : {}) });
     }
     for (const text of input.add ?? []) if (text.trim()) events.push(requestEvent(text));
-    if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note) });
-    if (events.length === 0) throw new Error('checkpoint requires add, done or summary');
+    for (const text of input.keep ?? []) {
+        if (text.trim()) events.push({ e: 'keep', text: storedText(text, Infinity) });
+    }
+    if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note, Infinity) });
+    if (events.length === 0) throw new Error('checkpoint requires add, done, keep or summary');
     if (!existing) events.unshift({ e: 'start', source: 'manual' });
     await appendEvents(root, id, events);
     return (await readSession(root, id))!;
@@ -470,11 +519,12 @@ export async function resumeSession(
             requestEvent(`Interrupted agent — ${a.label}`, { from: `${shortId(from.id)}/agent` })
         );
     }
+    for (const k of keptFacts(from)) events.push({ e: 'keep', text: k.text });
     const lastNote = from.notes[from.notes.length - 1];
     if (lastNote) {
         events.push({
             e: 'note',
-            text: storedText(`From session ${shortId(from.id)}: ${lastNote.text}`),
+            text: `From session ${shortId(from.id)}: ${lastNote.text}`,
         });
     }
     await appendEvents(root, id, events);

@@ -1,9 +1,11 @@
 import { classifiablePrompt } from '../typesafe/prompt-hook.js';
 import {
+    adoptPrefixJournal,
     agentLabel,
     appendEvents,
     isUnfinished,
     journalEnabled,
+    keptFacts,
     listSessions,
     oneLine,
     openAgents,
@@ -40,6 +42,7 @@ export const SESSION_HOOK_EVENTS = [
 const LISTED_REQUESTS = 5;
 const LISTED_SESSIONS = 3;
 const REQUEST_CHARS = 120;
+const KEPT_CHARS = 300;
 
 export interface SessionHookContext {
     projectRoot: string;
@@ -60,7 +63,9 @@ export async function sessionHook(
     // A session that was open before the hooks were installed never fired
     // SessionStart: its first event, whichever it is, records the start.
     const record = async (...events: JournalEvent[]): Promise<void> => {
-        const known = (await readSession(root, id))?.source !== undefined;
+        // The same when only the agent has written to it so far (`manual`).
+        const source = (await readSession(root, id))?.source;
+        const known = source !== undefined && source !== 'manual';
         await appendEvents(root, id, known ? events : [start('late'), ...events]);
     };
     const start = (source: string): JournalEvent => ({
@@ -69,6 +74,8 @@ export async function sessionHook(
         pid: ctx.pid ?? process.ppid,
         ...(str(input.transcript_path) ? { transcript: str(input.transcript_path) } : {}),
     });
+
+    await adoptPrefixJournal(root, id);
 
     switch (input.hook_event_name) {
         case 'SessionStart': {
@@ -86,7 +93,7 @@ export async function sessionHook(
             await record(request);
             const view = await readSession(root, id);
             // No SessionStart told this session its id: the first prompt does.
-            const announce = view?.source === 'late' && view.requests.length === 1;
+            const announce = view?.source === 'late' && view.prompts === 1;
             const text = view && (await promptContext(view, request.key, announce));
             return text ? context('UserPromptSubmit', text) : null;
         }
@@ -165,6 +172,12 @@ export async function promptContext(
     const running = view.agents.some((a) => a.status === 'running');
     if (earlier.length === 0 && !running && !announce) return null;
     const lines = [`Rulebook session journal "${session}": this prompt is ${current?.id}.`];
+    if (announce) {
+        lines.push(
+            'The journal starts here: requests made earlier in this conversation are not in it. ' +
+                'Register the ones still open, and the rules that apply to them, with checkpoint (add, keep).'
+        );
+    }
     if (earlier.length > 0) {
         lines.push(
             `Still open from before: ${requestList(earlier)}. Finish them too, or close what is done: ` +
@@ -184,6 +197,10 @@ export async function startContext(
     const lines = [
         `Rulebook session journal "${session}" records prompts, agents and turns. Pass session:"${session}" to rulebook_session checkpoint/resume.`,
     ];
+    const kept = keptFacts(view);
+    if (kept.length > 0) {
+        lines.push('Still valid:', ...kept.map((k) => `- ${k.id} ${oneLine(k.text, KEPT_CHARS)}`));
+    }
     const open = openRequests(view);
     if (open.length > 0) {
         lines.push(`Open in this session: ${requestList(open)}.`);

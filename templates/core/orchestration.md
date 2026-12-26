@@ -257,6 +257,11 @@ know is yours to record with `rulebook_session`.
   closed too, with the reason.
 - **Splitting.** A prompt with several requests: `checkpoint` with one `add`
   entry each, before starting. The same for anything you leave for later.
+- **Keeping.** `summary` is where things stand now, and the next one replaces it.
+  What the next session must not rediscover goes in `keep`, one entry each: the
+  operator's rules and refusals, a decision and its reason, a block, the exact
+  build or test command, the uncommitted files that are yours. Kept facts come
+  back after compaction and move along with `resume`; `done:["k2"]` drops one.
 - **Parallel work.** Register what each agent does before dispatching:
   `rulebook_task` for multi-phase work, an `add` entry otherwise. On hand-back,
   close it with the outcome and put decisions and the next step in `summary`.

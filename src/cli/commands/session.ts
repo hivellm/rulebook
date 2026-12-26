@@ -10,6 +10,7 @@ import {
     agentLabel,
     checkpoint,
     findSession,
+    keptFacts,
     listSessions,
     oneLine,
     openRequests,
@@ -25,6 +26,21 @@ import {
 export interface SessionCommandDeps {
     projectRoot?: string;
     log?: (line: string) => void;
+    /** Reads the `--json` input; defaults to process.stdin. */
+    stdin?: () => Promise<string>;
+}
+
+export interface CheckpointOptions {
+    add?: string[];
+    done?: string[];
+    keep?: string[];
+    summary?: string;
+}
+
+async function readStdin(): Promise<string> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks).toString('utf8');
 }
 
 const STATE_COLOR: Record<SessionState, (s: string) => string> = {
@@ -68,14 +84,21 @@ function logOpen(view: SessionView, log: (line: string) => void): void {
 
 export async function sessionCheckpointCommand(
     session: string,
-    options: { add?: string[]; done?: string[]; summary?: string },
+    options: CheckpointOptions & { json?: boolean },
     deps: SessionCommandDeps = {}
 ): Promise<number> {
     const log = deps.log ?? console.log;
     try {
-        const { summary: note, ...rest } = options;
+        const {
+            summary: note,
+            add,
+            done,
+            keep,
+        } = options.json
+            ? (JSON.parse(await (deps.stdin ?? readStdin)()) as CheckpointOptions)
+            : options;
         const root = deps.projectRoot ?? process.cwd();
-        logOpen(await checkpoint(root, { session, note, ...rest }), log);
+        logOpen(await checkpoint(root, { session, note, add, done, keep }), log);
         return 0;
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));
@@ -108,7 +131,7 @@ export async function sessionShowCommand(
     const log = deps.log ?? console.log;
     try {
         const view = await findSession(deps.projectRoot ?? process.cwd(), id);
-        if (!view) throw new Error(`session not found: ${id}`);
+        if (!view) throw new Error(`no journal for session ${id} yet; checkpoint starts one`);
         const state = sessionState(view, systemProbe());
         log(chalk.bold(`Session ${view.id}`) + `  ${STATE_COLOR[state](state)}`);
         log(`Started ${localTime(view.startedAt)}, last event ${localTime(view.lastAt)}`);
@@ -116,8 +139,14 @@ export async function sessionShowCommand(
         if (view.transcript) log(`Transcript: ${view.transcript}`);
         log(chalk.bold('\nRequests'));
         for (const r of view.requests) {
-            log(`  [${r.open ? ' ' : 'x'}] ${r.id}  ${oneLine(r.text, 300)}`);
-            if (r.outcome) log(chalk.gray(`          ${oneLine(r.outcome, 300)}`));
+            // Whole texts: this is where an agent checks what the next one will read.
+            log(`  [${r.open ? ' ' : 'x'}] ${r.id}  ${r.text}`);
+            if (r.outcome) log(chalk.gray(`          ${r.outcome}`));
+        }
+        const kept = keptFacts(view);
+        if (kept.length > 0) {
+            log(chalk.bold('\nStill valid'));
+            for (const k of kept) log(`  ${k.id}  ${k.text}`);
         }
         if (view.agents.length > 0) {
             log(chalk.bold('\nAgents'));

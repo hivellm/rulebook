@@ -32,6 +32,10 @@ vi.mock('fs', async (importOriginal) => {
             if (content === undefined) throw missing(String(p));
             return content;
         },
+        rename: async (from: unknown, to: unknown) => {
+            files.set(key(to)!, files.get(key(from)!)!);
+            files.delete(key(from)!);
+        },
         stat: async () => ({ mtimeMs: Date.now() }),
         open: async (p: unknown) => ({
             write: async (text: string) => {
@@ -300,6 +304,43 @@ describe('checkpoint', () => {
         const view = await checkpoint(ROOT, { session: 'codex main', add: ['do x'] });
         expect(view.id).toBe('codex-main');
         expect((await listSessions(ROOT))[0].state).toBe('active');
+    });
+
+    it('a journal started by prefix is adopted by the hooks of that session', async () => {
+        await checkpoint(ROOT, { session: 'aaaaaaaa', add: ['old request'] });
+        const text = await prompt(A, 'go on');
+        expect(text).toContain('this prompt is r2');
+        expect(text).toContain('requests made earlier in this conversation are not in it');
+        expect(text).toContain('r1 "old request"');
+        expect((await listSessions(ROOT)).map((s) => s.view.id)).toEqual([A]);
+        expect(await prompt(A, 'and then')).not.toContain('requests made earlier');
+    });
+
+    it('kept facts survive compaction, move with resume, and can be dropped', async () => {
+        const rule = 'never touch vendor/ — the operator refused it';
+        await prompt(A, 'x');
+        await checkpoint(ROOT, { session: A, keep: [rule, 'build: make all'] });
+        const view = await checkpoint(ROOT, { session: A, done: ['k2'], note: 'half way' });
+        expect(view.kept.map((k) => k.open)).toEqual([true, false]);
+        expect(await fire('SessionStart', A, { source: 'compact' })).toContain(`k1 ${rule}`);
+        const r = await resumeSession(ROOT, { session: B, from: A });
+        expect(r.session.kept).toEqual([{ id: 'k1', text: rule, open: true }]);
+    });
+
+    it('keeps what the agent writes whole, and show prints it whole', async () => {
+        const long = `${'word '.repeat(1200)}END`;
+        const input = JSON.stringify({ add: [long], keep: ['"quoted" ação'] });
+        const lines: string[] = [];
+        const deps = {
+            projectRoot: ROOT,
+            log: (l: string) => void lines.push(l),
+            stdin: async () => input,
+        };
+        expect(await sessionCheckpointCommand(A, { json: true }, deps)).toBe(0);
+        lines.length = 0;
+        expect(await sessionShowCommand(A, deps)).toBe(0);
+        expect(lines.join('\n')).toContain('word END');
+        expect(lines.join('\n')).toContain('k1  "quoted" ação');
     });
 
     it('refuses an unknown request, an empty call and a label with no usable character', async () => {

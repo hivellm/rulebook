@@ -41,6 +41,14 @@ A turn that ends normally with the work half done also closes its request. The
 agent is told to add what is left as a new request (`add`); that part depends on
 the agent, not on the hook.
 
+### What stays valid
+
+`summary` says where the work stands and is replaced by the next one. `keep` is
+for what the next session must know and cannot see on disk: your rules, a
+decision and its reason, a block, which uncommitted files belong to this work.
+Kept facts (`k1`, `k2`, …) come back after compaction and move to the session
+that resumes; `done:["k2"]` drops one.
+
 ### Continuing in another session
 
 A new session is told which sessions of the project left work open. Say
@@ -71,13 +79,14 @@ rulebook session show <id>     # requests, agents, checkpoints and last message
 
 # For agents without the rulebook_session tool, or with one older than 8.0.0:
 rulebook session checkpoint <id> --add "…" --done "r3: outcome" --summary "state, next step"
+rulebook session checkpoint <id> --json < file.json   # {"add":[],"done":[],"keep":[],"summary":""}
 rulebook session resume <other id> --session <this id>
 ```
 
 | `rulebook_session` action | Parameters |
 |---|---|
 | `start` | — (the answer lists `unfinishedSessions`) |
-| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `summary` |
+| `checkpoint` | `session`, and any of `add`, `done` (`"r3: outcome"`), `keep`, `summary` |
 | `resume` | `session`, `from` |
 | `end` | `summary` (saved to `PLANS.md`) |
 
@@ -106,4 +115,6 @@ in `.rulebook/rulebook.json`, then `rulebook update` removes the hooks.
   globally. With `npx` alone, `rulebook update` warns that they were not installed.
 - After a power cut, what happened since the last event is not in the journal.
   The transcript usually has it, and the files on disk always win.
+- A session that was already open when the hooks were installed has no record of
+  earlier requests. Its next prompt tells the agent to register them.
 - The journal does not travel between machines.

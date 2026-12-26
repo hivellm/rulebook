@@ -2,6 +2,7 @@
 
 import { Command } from 'commander';
 import type { TaskCreateOptions } from './cli/commands/task.js';
+import type { CheckpointOptions } from './cli/commands/session.js';
 import {
     initCommand,
     validateCommand,
@@ -483,8 +484,14 @@ sessionCommand
     .description('Record progress in a session (its id, a prefix, or any label for a new one)')
     .option('--add <request>', 'Register a request (repeatable)', repeatable)
     .option('--done <rN: outcome>', 'Close a request (repeatable)', repeatable)
+    .option(
+        '--keep <fact>',
+        'A rule, decision or file owner that stays valid (repeatable)',
+        repeatable
+    )
     .option('--summary <text>', 'Current state and next step')
-    .action(async (id: string, options: { add?: string[]; done?: string[]; summary?: string }) => {
+    .option('--json', 'Read {"add":[],"done":[],"keep":[],"summary":""} from stdin instead')
+    .action(async (id: string, options: CheckpointOptions & { json?: boolean }) => {
         const { sessionCheckpointCommand } = await import('./cli/commands/session.js');
         process.exitCode = await sessionCheckpointCommand(id, options);
     });
