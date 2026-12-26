@@ -607,6 +607,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             journal.openRequests(view).map((r) => ({
                 id: r.id,
                 text: r.text,
+                ...(r.now ? { now: r.now } : {}),
                 ...(r.waiting ? { waiting: r.waiting } : {}),
             }));
         const kept = (view: import('../../core/sessions/journal.js').SessionView) =>
@@ -621,7 +622,13 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 learned: args.learned,
                 note: args.summary,
             });
-            return ok({ session: view.id, open: open(view), kept: kept(view) });
+            const hint = args.keep?.length ? journal.keptHint(view) : null;
+            return ok({
+                session: view.id,
+                open: open(view),
+                kept: kept(view),
+                ...(hint ? { hint } : {}),
+            });
         }
         if (!args.from) return fail('resume requires from: the session to continue');
         const r = await journal.resumeSession(root, { session: args.session, from: args.from });
@@ -646,7 +653,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 transcript: r.from.transcript,
             },
             hint:
-                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it). Requests keep their first wording; the latest checkpoint is newer. An agent shown as stopped may only have been waiting for a job of its own: read its result.' +
+                'Check this against git status and the files before continuing: work after the last event is not in it (the transcript has it). Requests keep their first wording; `now` and the latest checkpoint are newer. An agent shown as stopped may only have been waiting for a job of its own: read its result.' +
                 (r.state === 'active'
                     ? ' That session still runs in another window: the operator must not use it for this work any more.'
                     : ''),
@@ -664,7 +671,10 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
             inputSchema: {
                 action: z.enum(['start', 'checkpoint', 'resume', 'end']),
                 session: z.string().optional().describe('your journal id (any label if none)'),
-                add: z.array(z.string()).optional().describe('checkpoint: new requests'),
+                add: z
+                    .array(z.string())
+                    .optional()
+                    .describe('checkpoint: new requests, or "r3: state"'),
                 done: z.array(z.string()).optional().describe('checkpoint: "r3: outcome"'),
                 wait: z
                     .array(z.string())

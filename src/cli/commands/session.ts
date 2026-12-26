@@ -9,8 +9,10 @@ import chalk from 'chalk';
 import {
     agentLabel,
     checkpoint,
+    currentText,
     findSession,
     keptFacts,
+    keptHint,
     listSessions,
     oneLine,
     openRequests,
@@ -84,7 +86,7 @@ export async function sessionListCommand(
             `${chalk.bold(shortId(view.id))}  ${STATE_COLOR[state](state)}  ${localTime(view.lastAt)}  ` +
                 `${view.requests.length} request(s), ${openCount(view)}`
         );
-        for (const r of open) log(`    ${r.id}  ${oneLine(r.text, 100)}${waits(r)}`);
+        for (const r of open) log(`    ${r.id}  ${oneLine(currentText(r), 100)}${waits(r)}`);
     }
     return 0;
 }
@@ -92,7 +94,7 @@ export async function sessionListCommand(
 function logOpen(view: SessionView, log: (line: string) => void): void {
     const open = openRequests(view);
     log(`Session ${shortId(view.id)}: ${openCount(view)}`);
-    for (const r of open) log(`  ${r.id}  ${oneLine(r.text, 200)}${waits(r)}`);
+    for (const r of open) log(`  ${r.id}  ${oneLine(currentText(r), 200)}${waits(r)}`);
     const kept = keptFacts(view);
     if (kept.length > 0) log(`Still valid: ${kept.length} fact(s)`);
     for (const k of kept) log(`  ${k.id}  ${oneLine(k.text, 100)}`);
@@ -116,7 +118,10 @@ export async function sessionCheckpointCommand(
             ? (JSON.parse(await (deps.stdin ?? readStdin)()) as CheckpointOptions)
             : options;
         const root = deps.projectRoot ?? process.cwd();
-        logOpen(await checkpoint(root, { session, note, add, done, wait, keep, learned }), log);
+        const view = await checkpoint(root, { session, note, add, done, wait, keep, learned });
+        logOpen(view, log);
+        const hint = keep?.length ? keptHint(view) : null;
+        if (hint) log(chalk.yellow(hint));
         return 0;
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));
@@ -167,6 +172,7 @@ export async function sessionShowCommand(
                 `  [${r.open ? (r.waiting ? '?' : ' ') : 'x'}] ${r.id}  ${chalk.gray(localTime(r.at))}  ${r.text}` +
                     (r.open ? waits(r) : '')
             );
+            if (r.now) log(`          now: ${r.now}`);
             if (r.outcome) log(chalk.gray(`          ${r.outcome}`));
         }
         const kept = keptFacts(view);

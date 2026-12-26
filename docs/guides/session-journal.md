@@ -41,6 +41,13 @@ A turn that ends normally with the work half done also closes its request. The
 agent is told to add what is left as a new request (`add`); that part depends on
 the agent, not on the hook.
 
+### News on a request
+
+`add:["r3: chest rebuilt, paint missing"]` on an open `r3` records where it stands
+instead of making a second request. Your own words stay as they were; reminders and
+`resume` show the newer text. A second `r3: …` in the same call, or one on a closed
+request, is a new request.
+
 ### When a request waits for you
 
 An approval or a choice that only you can give is not unfinished work. The agent
@@ -53,7 +60,9 @@ the turn, is shown as waiting for you, and moves along with `resume`. `done` clo
 for what the next session must know and cannot see on disk: your rules, a
 decision and its reason, a block, which uncommitted files belong to this work.
 Kept facts (`k1`, `k2`, …) come back after compaction and move to the session
-that resumes; `done:["k2"]` drops one.
+that resumes; `done:["k2"]` drops one. Above 20 the agent is asked to drop what no
+longer holds, and when all of them together are too long the longest are cut
+(`rulebook session show <id>` has them whole).
 
 ### Continuing in another session
 

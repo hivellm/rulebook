@@ -397,6 +397,56 @@ describe('checkpoint', () => {
         );
     });
 
+    it('cuts only the longest kept facts when all together are too long, and says why', async () => {
+        const rule = 'never push';
+        const state = Array.from({ length: 40 }, (_, i) => `state ${i} ${'word '.repeat(80)}`);
+        await checkpoint(ROOT, { session: A, keep: [rule, ...state] });
+        const text = (await fire('SessionStart', A, { source: 'compact' }))!;
+        expect(text.length).toBeLessThan(8000);
+        expect(text).toContain(`k1 ${rule}\n`);
+        expect(text).toContain('k41 state 39');
+        expect(text).toContain('41 facts are kept');
+    });
+
+    it('news on an open request updates it, and keeps the words of the operator', async () => {
+        await prompt(A, 'new chest is bad');
+        const add = ['r1: rounder, +40 mm', 'r1: paint it again', 'r7: unknown id'];
+        await checkpoint(ROOT, { session: A, add });
+        await stop(A);
+        const view = await checkpoint(ROOT, { session: A, add: ['r1: form done, bake missing'] });
+        expect(openRequests(view).map((r) => [r.text, r.now])).toEqual([
+            ['new chest is bad', 'form done, bake missing'],
+            ['r1: paint it again', undefined],
+            ['r7: unknown id', undefined],
+        ]);
+        expect(await prompt(A, 'next')).toContain('r1 "form done, bake missing"');
+
+        const moved = await resumeSession(ROOT, { session: B, from: A });
+        expect(moved.session.requests[0]).toMatchObject({
+            text: 'new chest is bad',
+            now: 'form done, bake missing',
+        });
+        const closed = await checkpoint(ROOT, { session: B, done: ['r1'], add: ['r1: again'] });
+        expect(closed.requests[0]).toMatchObject({ open: false });
+    });
+
+    it('a long list of open requests shows the newest too, and asks to close in one call', async () => {
+        const add = Array.from({ length: 12 }, (_, i) => `work ${i + 1}`);
+        await checkpoint(ROOT, { session: A, add });
+        const text = (await prompt(A, 'go on'))!;
+        expect(text).toContain('12 are open');
+        expect(text).toContain(
+            'r1 "work 1"; r2 "work 2"; r10 "work 10"; r11 "work 11"; r12 "work 12" (+7 more)'
+        );
+    });
+
+    it('gives a subagent that compacts nothing of the session, and records no start', async () => {
+        await prompt(A, 'port the parser');
+        const before = files.get(journalFile(A));
+        expect(await fire('SessionStart', A, { source: 'compact', agent_id: 'ag1' })).toBeNull();
+        expect(files.get(journalFile(A))).toBe(before);
+    });
+
     it('asks for what a correction taught until it is written down', async () => {
         const config = { learning: { lessons: ['Docs/Lessons'] } };
         const say = (text: string) => fire('UserPromptSubmit', A, { prompt: text }, { config });

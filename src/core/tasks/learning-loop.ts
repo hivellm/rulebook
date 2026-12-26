@@ -32,7 +32,12 @@ const CORRECTION = new RegExp(
             `${NOT} (to )?(gostei|gostando|curti)`,
             `${NOT} (ficou|ta|tao|esta) (\\w+ )?(bom|boa|legal|certo|natural)`,
             `${NOT} \\w+ (certo|direito)`,
-            'errinhos?|defeitos?|caroco\\w*',
+            'err(o|os|inhos?|ad[oa]s?|adamente)|defeitos?|caroco\\w*|distorc(ao|oes)|distorcid[oa]s?|deformac\\w*|pessim\\w*',
+            // "tem q deixar o nariz menos poroso", "faz umas unhas mais malignas neh"
+            '(tem|tinha) (q|que) (deixar|melhorar|arrumar|corrigir|consertar|ajustar|detalhar|refazer|mudar|tirar|aumentar|diminuir)',
+            '(mais|menos) \\w+ (ne|neh|po|poh|porra)',
+            '(poderia|podia|deveria) (ta|estar|ter)',
+            'parad[oa]s? (pq|porque|por que)',
             'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
             'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',
             '(uma?|q|que) (\\w+ )?(merda|lixo|bosta|porcaria)',

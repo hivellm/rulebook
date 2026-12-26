@@ -35,6 +35,7 @@ export type JournalEvent =
           key: string;
           text: string;
           auto?: boolean;
+          now?: string;
           from?: string;
           waiting?: string;
           signal?: LearningSignal;
@@ -57,6 +58,7 @@ export type JournalEvent =
     | { e: 'turn'; text: string; running?: string[] }
     /** Another session took over everything that was open. */
     | { e: 'moved'; to: string }
+    | { e: 'restate'; id: string; text: string }
     | { e: 'end'; reason: string };
 
 type StoredEvent = JournalEvent & { t: string };
@@ -71,6 +73,8 @@ export interface SessionRequest {
     auto: boolean;
     outcome?: string;
     from?: string;
+    /** Where it stands in the agent's words; `text` keeps the operator's. */
+    now?: string;
     /** What the operator still has to answer. */
     waiting?: string;
     /** The operator corrected or accepted something here, and it is not written down yet. */
@@ -160,6 +164,7 @@ export function requestEvent(
     extra: {
         auto?: boolean;
         from?: string;
+        now?: string;
         waiting?: string;
         signal?: LearningSignal;
     } = {}
@@ -260,10 +265,18 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     open: true,
                     auto: event.auto === true,
                     ...(event.from ? { from: event.from } : {}),
+                    ...(event.now ? { now: event.now } : {}),
                     ...(event.waiting ? { waiting: event.waiting } : {}),
                     ...(event.signal ? { signal: event.signal } : {}),
                 });
                 break;
+            case 'restate': {
+                const request = view.requests.find((r) => r.id === event.id);
+                if (!request) break;
+                request.now = event.text;
+                request.auto = false; // registered as work: the end of a turn does not close it
+                break;
+            }
             case 'learned':
                 view.promptsSinceLearned = 0;
                 view.learned.push({ at: event.t, text: event.text });
@@ -404,6 +417,9 @@ export function sessionState(view: SessionView, probe: ProcessProbe): SessionSta
 export const openRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open);
 
+/** What a request is about today. */
+export const currentText = (r: Pick<SessionRequest, 'text' | 'now'>): string => r.now ?? r.text;
+
 /** Corrections and accepted results that were not written down yet. */
 export const unrecorded = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.signal);
@@ -412,6 +428,18 @@ export const waitingRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open && r.waiting);
 
 export const keptFacts = (view: SessionView): KeptFact[] => view.kept.filter((k) => k.open);
+
+/** More kept facts than this are a log of the work, not rules (62 in one morning, 2026-12-26). */
+const MANY_KEPT = 20;
+
+export function keptHint(view: SessionView): string | null {
+    const count = keptFacts(view).length;
+    if (count <= MANY_KEPT) return null;
+    return (
+        `${count} facts are kept: drop those that no longer hold (done:["k2"]). ` +
+        'keep is for rules and decisions; news on a request goes to add:["r3: state"].'
+    );
+}
 
 export const openAgents = (view: SessionView): SessionAgent[] =>
     view.agents.filter((a) => a.status !== 'stopped');
@@ -522,6 +550,7 @@ const DONE_ENTRY = /^([rk]\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;
 
 export interface CheckpointInput {
     session: string;
+    /** A new request, or `r3: where it stands` for an open one. */
     add?: string[];
     /** `r3` or `r3: outcome`; `k2` drops a kept fact. */
     done?: string[];
@@ -557,8 +586,18 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
         events.push({ e: 'done', id: request.id, ...(outcome ? { outcome } : {}) });
     }
     let requests = existing?.requests.length ?? 0;
+    const restated = new Set<string>();
     for (const text of input.add ?? []) {
         if (!text.trim()) continue;
+        const match = text.trim().match(DONE_ENTRY);
+        const id = match?.[1].toLowerCase();
+        const known = match?.[2]?.trim() && existing?.requests.some((r) => r.id === id && r.open);
+        // The second "r3: …" of one call is another part of r3, not a newer state of it.
+        if (known && id && !restated.has(id)) {
+            restated.add(id);
+            events.push({ e: 'restate', id, text: storedText(match![2], Infinity) });
+            continue;
+        }
         events.push(requestEvent(text));
         requests++;
     }
@@ -639,6 +678,7 @@ export async function resumeSession(
         events.push(
             requestEvent(r.text, {
                 from: `${shortId(from.id)}/${r.id}`,
+                ...(r.now ? { now: r.now } : {}),
                 ...(r.waiting ? { waiting: r.waiting } : {}),
                 ...(r.signal ? { signal: r.signal } : {}),
             })

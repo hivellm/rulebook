@@ -3,9 +3,11 @@ import {
     adoptPrefixJournal,
     agentLabel,
     appendEvents,
+    currentText,
     isUnfinished,
     journalEnabled,
     keptFacts,
+    keptHint,
     listSessions,
     oneLine,
     openAgents,
@@ -49,11 +51,13 @@ export const SESSION_HOOK_EVENTS = [
 ] as const;
 
 const LISTED_REQUESTS = 5;
+/** Of a longer list, this many are the oldest; the others are the newest. */
+const LISTED_OLDEST = 2;
 const LISTED_SESSIONS = 3;
 const REQUEST_CHARS = 120;
 /**
  * Kept facts are rules: they come back whole. Only when all of them together
- * pass this (Claude Code cuts hook context at 10,000 characters) is each cut.
+ * pass this (Claude Code cuts hook context at 10,000 characters) are the longest cut.
  */
 const KEPT_TOTAL_CHARS = 6000;
 
@@ -106,6 +110,8 @@ export async function sessionHook(
 
     switch (input.hook_event_name) {
         case 'SessionStart': {
+            // The compaction of a subagent: the work of the session is not its own.
+            if (str(input.agent_id)) return null;
             await appendEvents(root, id, [start(str(input.source) || 'startup')]);
             const view = await readSession(root, id);
             if (!view) return null;
@@ -204,15 +210,32 @@ function context(hookEventName: string, additionalContext: string): object {
     return { hookSpecificOutput: { hookEventName, additionalContext } };
 }
 
-/** `r3 "…"; r4 "…" (+2 more)`, oldest first. */
+/** The longest share that keeps the texts, each cut to it, within `total`. */
+function fairShare(texts: readonly string[], total: number): number {
+    let left = total;
+    const lengths = texts.map((t) => t.length).sort((a, b) => a - b);
+    for (const [i, length] of lengths.entries()) {
+        const share = Math.floor(left / (lengths.length - i));
+        if (length > share) return share;
+        left -= length;
+    }
+    return Infinity;
+}
+
+/** `r3 "…"; r4 "…" (+2 more)`, oldest first; a long list shows both ends. */
 export function requestList(requests: readonly SessionRequest[]): string {
-    const shown = requests
-        .slice(0, LISTED_REQUESTS)
-        .map(
-            (r) =>
-                `${r.id} "${oneLine(r.text, REQUEST_CHARS)}"` +
-                (r.waiting ? ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})` : '')
-        );
+    const listed =
+        requests.length > LISTED_REQUESTS
+            ? [
+                  ...requests.slice(0, LISTED_OLDEST),
+                  ...requests.slice(LISTED_OLDEST - LISTED_REQUESTS),
+              ]
+            : requests;
+    const shown = listed.map(
+        (r) =>
+            `${r.id} "${oneLine(currentText(r), REQUEST_CHARS)}"` +
+            (r.waiting ? ` (waits for the operator: ${oneLine(r.waiting, REQUEST_CHARS)})` : '')
+    );
     const more = requests.length - shown.length;
     return shown.join('; ') + (more > 0 ? ` (+${more} more)` : '');
 }
@@ -243,8 +266,12 @@ export async function promptContext(
         );
     }
     if (earlier.length > 0) {
+        const all =
+            earlier.length > LISTED_REQUESTS
+                ? `${earlier.length} are open: go through \`rulebook session show ${session}\` and close in one call all that are done or replaced. `
+                : '';
         lines.push(
-            `Still open from before: ${requestList(earlier)}. Finish them too, or close what is done: ` +
+            `Still open from before: ${requestList(earlier)}. ${all}Finish them too, or close what is done: ` +
                 `rulebook_session {action:"checkpoint", session:"${session}", done:["${earlier[0].id}: outcome"]}.`
         );
     }
@@ -268,8 +295,13 @@ export async function startContext(
     ];
     const kept = keptFacts(view);
     if (kept.length > 0) {
-        const share = Math.max(300, Math.floor(KEPT_TOTAL_CHARS / kept.length));
+        const share = fairShare(
+            kept.map((k) => k.text),
+            KEPT_TOTAL_CHARS
+        );
         lines.push('Still valid:', ...kept.map((k) => `- ${k.id} ${oneLine(k.text, share)}`));
+        const hint = keptHint(view);
+        if (hint) lines.push(hint);
     }
     const open = openRequests(view);
     if (open.length > 0) {
