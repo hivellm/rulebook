@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-26T21-25-58-the-push-runs-checks-that-the-commit-does-not",
+  "title": "The push runs checks that the commit does not",
+  "content": "Cause: a new kind of test file (plugin/tests) was committed after the partial tests only; Vitest collects every *.test.* of the repository, and the push stopped on it. Codespell runs only in the CI and flagged Portuguese words in src. Fix: exclude plugin/** in vitest.config.ts, run it with npm run test:plugin, mark foreign words with codespell:ignore on their line.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T21:25:58.554Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T21:25:58.554Z",
+  "technique": "tests",
+  "check": "Before saying that a push is ready: npm run build, npm test, npm run test:coverage, npm run test:plugin, prettier --check on src and tests, and the codespell command of .github/workflows/codespell.yml",
+  "proven": true
+}
