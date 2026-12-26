@@ -49,9 +49,10 @@ remind, not what is true. The agent judges.
 
 ### Nothing is lost when a session closes
 
-- **Before the last message.** When a turn ends with no agent running and something
-  learned not written down, the hook holds it once and names what is missing. The
-  agent writes it down, says why there is nothing new, or says that the work goes on.
+- **Before the last message.** When a turn ends with something learned not written
+  down, the hook holds it once and names what is missing. While agents run it waits
+  until the debt is old (eight prompts or a compaction): the last correction has no
+  outcome yet, but a session that coordinates always has agents at work. The agent writes it down, says why there is nothing new, or says that the work goes on.
   It is not held again for the same debt.
 - **When the window closes anyway** (crash, change of account), the next session of the
   project is told, and `resume` hands the debt over by name, with the transcript.

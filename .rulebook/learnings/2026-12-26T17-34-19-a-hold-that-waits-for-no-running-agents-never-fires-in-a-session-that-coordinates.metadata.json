@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-26T17-34-19-a-hold-that-waits-for-no-running-agents-never-fires-in-a-session-that-coordinates",
+  "title": "A hold that waits for no running agents never fires in a session that coordinates",
+  "content": "Cause: the hold for unwritten learning was skipped while agents ran; a coordinating session ended 135 of 135 turns with agents at work, so it could owe forever. Fix: with agents running, hold once the debt is old (8 prompts or a compaction).",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T17:34:19.420Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T17:34:19.420Z",
+  "technique": "observe-sessions",
+  "check": "A new hook condition: replay it over the real journals and count how often it can be true, per kind of session, before calling it installed"
+}

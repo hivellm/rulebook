@@ -19,7 +19,7 @@ const STATE =
 const NOT = '(n|nao|nem)';
 
 const ASKED =
-    /\b(documentac\w*|manual|anota|registra|vira (uma )?skill|(update|fix) the (docs|documentation|rules|manual)|(write|note) (this|that|it) down|document (this|that|it))\b/;
+    /\b(documentac\w*|manual|aprendizados?|anota|registra|vira (uma )?skill|(update|fix) the (docs|documentation|rules|manual)|(write|note) (this|that|it) down|document (this|that|it))\b/;
 
 /** Only a statement: "does it never end?" is no rule, "it was never sent" a report. */
 const RULE =
@@ -31,7 +31,7 @@ const CORRECTION = new RegExp(
             'errad[oa]s?',
             `${NOT} (pode|podem|podemos) (mais |voltar a )?(acontecer|ter|ser)`,
             'jamais|nunca mais',
-            '(ja|eu) (te )?(falei|disse|pedi)',
+            `(ja|eu) (te )?(falei|disse|pedi)|${NOT} (te )?(mandei|pedi)`,
             `${NOT} (e|era) (pra|para)`,
             `${NOT} (to )?(gostei|gostando|curti)`,
             `${NOT} (ficou|ta|tao|esta) (\\w+ )?(bom|boa|legal|certo|natural)`,

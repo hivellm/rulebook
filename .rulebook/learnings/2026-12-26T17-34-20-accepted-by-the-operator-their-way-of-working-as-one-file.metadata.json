@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-26T17-34-20-accepted-by-the-operator-their-way-of-working-as-one-file",
+  "title": "Accepted by the operator: their way of working as one file",
+  "content": "Accepted 2026-12-26: ~/.claude/operator.md, 11 one-line rules in the operator's language. Started from their own prompts in all projects and accounts; what made the difference: only rules repeated in several projects, their words, one line each, and the whole list shown to them for correction.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T17:34:20.124Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T17:34:20.124Z",
+  "technique": "observe-sessions",
+  "reference": true
+}

@@ -534,6 +534,19 @@ describe('checkpoint', () => {
         expect(await fire('Stop', B, { last_assistant_message: 'x' }, off)).toBeNull();
     });
 
+    it('holds a session that always has agents at work, once its debt is old', async () => {
+        const agent = [{ id: 'ag1', agent_type: 'producer' }];
+        await prompt(A, 'the wing looks bad');
+        for (let i = 0; i < 6; i++) {
+            expect(await stop(A, 'ok', agent)).toBeNull();
+            await prompt(A, `next piece ${i}`);
+        }
+        expect(await stop(A, 'ok', agent)).toBeNull();
+        await prompt(A, 'and the last piece');
+        expect(await stop(A, 'ok', agent)).toMatch(/^HELD Learning: .*"the wing looks bad"/);
+        expect(await stop(A, 'ok', agent)).toBeNull();
+    });
+
     it('takes a compaction as work that taught something, named by what it finished', async () => {
         await prompt(A, 'motion blur');
         await checkpoint(ROOT, { session: A, add: ['depth of field'], done: ['r1: two layers'] });

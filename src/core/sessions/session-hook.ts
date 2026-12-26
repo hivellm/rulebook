@@ -207,10 +207,13 @@ export async function sessionHook(
                 ...(input.stop_hook_active === true ? { held: true } : {}),
             });
             // Already held once for this turn, by this hook or another.
-            if (input.stop_hook_active === true || running?.length) return null;
+            if (input.stop_hook_active === true) return null;
             const view = await readSession(root, id);
             if (!view) return null;
-            const lesson = remind && !view.gated && learningDue(view);
+            // With agents at work the last correction has no outcome yet; older debt has. A
+            // session that coordinates never ends a turn without them.
+            const owes = running?.length ? workUnrecorded(view) : learningDue(view);
+            const lesson = remind && !view.gated && owes;
             // A command in the background: the turn ends to wait for it.
             const idle = Array.isArray(input.background_tasks) && !input.background_tasks.length;
             const left =

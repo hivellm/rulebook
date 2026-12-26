@@ -13,6 +13,8 @@ describe('learningSignal', () => {
         ['ficou excelente, anota isso no manual', 'asked'],
         ['atualiza as diretivas pra isso nao acontecer mais', 'rule'],
         ['update the docs with this', 'asked'],
+        ['errou as pernas de novo, precisa reforcar o aprendizado', 'asked'],
+        ['pq vc mudou o rosto ? eu nao mandei vc trocar isso', 'correction'],
         ['a asa da galinha ficou bem deformada', 'correction'],
         ['não gostei do cenário', 'correction'],
         ['o telhado n ficou boa a pintura', 'correction'],
