@@ -76,10 +76,24 @@ export type JournalEvent =
     | { e: 'moved'; to: string }
     | { e: 'restate'; id: string; text: string }
     /** The end of a turn was held once: something learned not written down, or open requests. */
-    | { e: 'gate'; learning?: boolean; open?: string[] }
+    | {
+          e: 'gate';
+          learning?: boolean;
+          open?: string[];
+          /** Requests that wait for the operator, and the question the message ended with. */
+          unasked?: string[];
+          question?: string;
+      }
+    /** What the operator chose or typed in the question box: their word, like a prompt. */
+    | { e: 'answers'; given: Answer[] }
     | { e: 'end'; reason: string };
 
 type StoredEvent = JournalEvent & { t: string };
+
+export interface Answer {
+    question: string;
+    answer: string;
+}
 
 export interface SessionRequest {
     /** `r1`, `r2`, … — the position in the file, so it never changes. */
@@ -106,6 +120,8 @@ export interface SessionRequest {
     newsAt?: string;
     /** What the operator still has to answer, or `session <name>: what it owes`. */
     waiting?: string;
+    /** `waiting` was put in the question box, or its turn was held for that once. */
+    boxed?: boolean;
     /** The operator corrected or accepted something here, and it is not written down yet. */
     signal?: LearningSignal;
 }
@@ -175,6 +191,10 @@ export interface SessionView {
     gated: boolean;
     /** Open requests a turn was already held for. */
     heldFor: string[];
+    /** The last question at the end of a message a turn was held for. */
+    question?: string;
+    /** What the operator answered in the question box. */
+    answers: Answer[];
     /** What it wrote down, as it said it. */
     learned: Array<{ at: string; text: string }>;
     /** A reminder between prompts is due: a turn ended since the last signal, none was given. */
@@ -297,6 +317,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         finishedSinceLearned: [],
         gated: false,
         heldFor: [],
+        answers: [],
         learned: [],
         nudgeDue: false,
     };
@@ -385,6 +406,12 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             case 'gate':
                 if (event.learning !== false) view.gated = true;
                 view.heldFor.push(...(event.open ?? []));
+                view.question = event.question ?? view.question;
+                for (const r of view.requests) if (event.unasked?.includes(r.id)) r.boxed = true;
+                break;
+            case 'answers':
+                view.answers.push(...event.given);
+                for (const r of view.requests) if (r.open && r.waiting) r.boxed = true;
                 break;
             case 'nudge':
                 nudged = true;
@@ -393,6 +420,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             case 'wait': {
                 const request = view.requests.find((r) => r.id === event.id);
                 if (!request) break;
+                if (request.waiting !== event.needs) request.boxed = undefined;
                 request.waiting = event.needs;
                 request.newsAt = event.t;
                 request.auto = false; // the end of the turn that asks does not answer it

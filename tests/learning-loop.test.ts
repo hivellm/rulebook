@@ -50,6 +50,8 @@ describe('learningSignal', () => {
         ['fala em pt-br, isso e uma diretiva', 'rule'],
         ['bota isso como uma regra pros proximos ser assim', 'rule'],
         ['never push without asking', 'rule'],
+        ['uma regra q quero ver seguida: relatorio com data no nome', 'rule'],
+        ['o aviso foi criado mas nao aparece em nenhuma tela', 'correction'],
         ['uma coisa q vc tem q comecar a fazer e revisar o texto', 'rule'],
         ['o relatorio nunca foi enviado', null],
         ['parece q as tasks nunca acaba', null],

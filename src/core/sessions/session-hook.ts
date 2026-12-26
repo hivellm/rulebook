@@ -20,6 +20,7 @@ import {
     oneLine,
     openAgents,
     openRequests,
+    waitingRequests,
     waitsForSession,
     readSession,
     requestEvent,
@@ -28,6 +29,7 @@ import {
     takeOver,
     unrecorded,
     workUnrecorded,
+    type Answer,
     type JournalEvent,
     type ListedSession,
     type Returned,
@@ -62,14 +64,21 @@ export const SESSION_HOOK_EVENTS = [
     'UserPromptSubmit',
     'SubagentStart',
     'SubagentStop',
+    'PostToolUse',
     'Stop',
     'SessionEnd',
 ] as const;
+
+/** The question box is the one tool call the journal hears: the operator speaks in it. */
+const QUESTION_BOX = 'AskUserQuestion';
+export const SESSION_HOOK_MATCHERS: Partial<Record<(typeof SESSION_HOOK_EVENTS)[number], string>> =
+    { PostToolUse: QUESTION_BOX };
 
 const LISTED_REQUESTS = 5;
 /** Of a longer list, this many are the oldest; the others are the newest. */
 const LISTED_OLDEST = 2;
 const LISTED_SESSIONS = 3;
+const LISTED_ANSWERS = 4;
 const WORK_ASKED_EVERY = 8;
 /** A hold names every request it counts as asked for; the others wait for the next turn. */
 const HELD_REQUESTS = 12;
@@ -248,6 +257,19 @@ export async function sessionHook(
             }
             return null;
         }
+        case 'PostToolUse': {
+            if (input.tool_name !== QUESTION_BOX || str(input.agent_id)) return null;
+            const given = boxAnswers(input);
+            if (given.length === 0) return null;
+            await record({ e: 'answers', given });
+            const view = await readSession(root, id);
+            const waiting = view ? waitingRequests(view) : [];
+            if (waiting.length === 0) return null;
+            return context(
+                'PostToolUse',
+                `${requestList(waiting)}. Answered here: go on with it and say so, add:["${waiting[0].id}: state"] or done. The answer asks for something more: add it as a request.`
+            );
+        }
         case 'Stop': {
             const running = Array.isArray(input.background_tasks)
                 ? backgroundAgents(input.background_tasks)
@@ -300,15 +322,28 @@ export async function sessionHook(
             const alone = work.alone
                 .filter((r) => toHold(r) && !(isBusy && MYSELF.test(r.said)))
                 .slice(0, HELD_REQUESTS);
-            if (!lesson && left.length + alone.length + work.returned.length === 0) return null;
+            // In the text the operator overlooks it: a question goes in the question box.
+            const asks = ctx.config?.sessions?.questionBox !== false && !paused(view, input);
+            const unasked = asks ? waitingRequests(view).filter((r) => !r.boxed) : [];
+            const last = asks ? closingQuestion(str(input.last_assistant_message)) : '';
+            const question = last !== view.question ? last : '';
+            const held = left.length + alone.length + work.returned.length + unasked.length;
+            if (!lesson && !question && held === 0) return null;
             await appendEvents(root, id, [
-                { e: 'gate', learning: lesson, open: [...left, ...alone].map((r) => r.id) },
+                {
+                    e: 'gate',
+                    learning: lesson,
+                    open: [...left, ...alone].map((r) => r.id),
+                    ...(unasked.length > 0 ? { unasked: unasked.map((r) => r.id) } : {}),
+                    ...(question ? { question } : {}),
+                },
             ]);
             const reasons = [
                 returnedLine(work.returned),
                 alone.length > 0 && aloneLine(alone),
                 left.length > 0 && keepGoingLine(left),
                 lesson && gateLine(owed(view), learning),
+                (unasked.length > 0 || question) && boxLine(unasked, question),
             ];
             return { decision: 'block', reason: reasons.filter(Boolean).join('\n') };
         }
@@ -320,6 +355,41 @@ export async function sessionHook(
         default:
             return null;
     }
+}
+
+function boxAnswers(input: Record<string, unknown>): Answer[] {
+    const inside = (value: unknown): unknown => (value as { answers?: unknown } | null)?.answers;
+    const answers = inside(input.tool_response) ?? inside(input.tool_input);
+    if (typeof answers !== 'object' || answers === null) return [];
+    return Object.entries(answers)
+        .map(([question, answer]) => ({
+            question: storedText(question),
+            answer: storedText(Array.isArray(answer) ? answer.join(', ') : str(answer)),
+        }))
+        .filter((a) => a.answer);
+}
+
+/** The question a message ends with, or nothing. */
+function closingQuestion(message: string): string {
+    const last =
+        message
+            .trim()
+            .split(/\n\s*\n/)
+            .pop() ?? '';
+    return /\?[\s*_"'”)]*$/.test(last) ? storedText(oneLine(last, ASKED_CHARS)) : '';
+}
+
+function boxLine(unasked: readonly SessionRequest[], question: string): string {
+    const list = [
+        unasked.length > 0 && requestList(unasked, 0, HELD_REQUESTS),
+        question && `your message ends with "${question}"`,
+    ];
+    return (
+        `The operator overlooks a question that stands only in the text: ${list.filter(Boolean).join('; ')}. ` +
+        'What you can justify, decide yourself. The rest goes in the question box now (AskUserQuestion), all in one box: what it is about in plain words, ' +
+        'where to look, your recommendation first. Before that, hand out the work that does not need the answer: the box waits. ' +
+        'Without that tool, just stop. This is asked once per question.'
+    );
 }
 
 /** How a main session says that it does a request itself. */
@@ -338,7 +408,7 @@ function paused(view: SessionView, input: Record<string, unknown>): boolean {
 function keepGoingLine(open: readonly SessionRequest[]): string {
     return (
         `Still open and waiting for nobody: ${requestList(open, 0, HELD_REQUESTS)}. Go on with them now; what you can justify, decide yourself. ` +
-        'Done or replaced: close it (done). Only the operator can answer: wait:["r3: question"], and go on with the others. ' +
+        'Done or replaced: close it (done). Only the operator can answer: wait:["r3: question"], go on with the others, then ask it in the question box (AskUserQuestion). ' +
         'Another session has to do its part first: wait:["r3: session <name>: what it owes"]. ' +
         'The operator asked you to stop or pause: say so in one line and stop. This is asked once per request.'
     );
@@ -456,7 +526,7 @@ export async function promptContext(
     const current = view.requests.find((r) => r.key === key);
     const others = openRequests(view).filter((r) => r.key !== key);
     const earlier = others.filter((r) => !r.waiting);
-    const waiting = others.filter((r) => r.waiting && !waitsForSession(r));
+    const waiting = waitingRequests(view).filter((r) => r.key !== key);
     const elsewhere = others.filter(waitsForSession);
     const running = view.agents.some((a) => a.status === 'running');
     if (others.length === 0 && !running && !announce) return null;
@@ -479,7 +549,10 @@ export async function promptContext(
     }
     if (waiting.length > 0) {
         lines.push(
-            `${requestList(waiting)}. If this prompt answers one, go on with it; if not, remind them in one line.`
+            `${requestList(waiting)}. If this prompt answers one, go on with it; if not, ` +
+                (waiting.every((r) => r.boxed)
+                    ? 'remind them in one line.'
+                    : 'ask it in the question box (AskUserQuestion) before you stop.')
         );
     }
     if (elsewhere.length > 0) {
@@ -520,6 +593,15 @@ export async function startContext(
         lines.push('Still valid:', ...kept.map((k) => `- ${k.id} ${oneLine(k.text, share)}`));
         const hint = keptHint(view);
         if (hint) lines.push(hint);
+    }
+    if (view.answers.length > 0) {
+        const given = view.answers
+            .slice(-LISTED_ANSWERS)
+            .map(
+                (a) =>
+                    `"${oneLine(a.question, REQUEST_CHARS)}" → "${oneLine(a.answer, ASKED_CHARS)}"`
+            );
+        lines.push(`Last answers of the operator in the question box: ${given.join('; ')}.`);
     }
     const open = openRequests(view);
     if (open.length > 0) {

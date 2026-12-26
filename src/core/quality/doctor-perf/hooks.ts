@@ -388,7 +388,8 @@ export function buildHookChecks(
         if (everyTool) reasons.push('blocks every tool call (matcher *)');
         const silent = e.owner !== 'rulebook' && t?.alwaysSilent === true;
         if (silent) reasons.push(`printed {} or nothing in all ${t!.outputRuns} runs`);
-        const post = e.event === 'PostToolUse';
+        // Rulebook's own hears the question box only, and its answer goes to the model.
+        const post = e.event === 'PostToolUse' && e.owner !== 'rulebook';
         if (post) reasons.push('PostToolUse is not async');
         if (reasons.length === 0) continue;
         const cost = t

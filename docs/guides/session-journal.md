@@ -22,12 +22,13 @@ session, so parallel sessions never write the same file.
 | `SessionStart` | start, process id, transcript path |
 | `UserPromptSubmit` | the prompt, as request `r1`, `r2`, … |
 | `SubagentStart` / `SubagentStop` | the agent and its final report; not what Claude Code reports there of its own, such as the next prompt it suggests |
+| `PostToolUse`, of the question box only | what you answered in it |
 | `Stop` | the last message of the turn |
 | `SessionEnd` | how the session ended |
 
 Every event is flushed to disk before the work goes on. A line cut short by a
 power cut is skipped and does not damage the others. The hook never blocks a
-prompt or an agent and does not run on tool calls. It holds the end of a turn,
+prompt or an agent, and of all tool calls runs only on the question box. It holds the end of a turn,
 once for each reason, when [something learned is not written
 down](techniques.md#nothing-is-lost-when-a-session-closes) or, with nothing running, [a
 request is open that waits for nobody](operator.md#going-on-without-being-told). It takes about
@@ -74,6 +75,15 @@ are at work, the main session cannot end its turn with
   or you are told what it waits for. Asked once per request.
 
 `sessions.keepGoing: false` in rulebook.json turns this off.
+
+### Questions come up in the question box
+
+A question at the end of a long message is easy to overlook, and the session waits for
+hours. So a turn that ends with a question, or with a request that waits for your answer
+(`wait`), is held once for that question: the agent puts it in the question box of Claude
+Code (AskUserQuestion), several in one box, its recommendation first. Your answer is
+recorded like a prompt and comes back after a compaction. Agents cannot open the box; they
+hand the question to the main session. `sessions.questionBox: false` turns this off.
 
 ### Work that is in no commit
 

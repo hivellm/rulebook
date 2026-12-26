@@ -13,7 +13,7 @@ import {
 import { getTemplatesDir } from '../generators/generator.js';
 import { isCatalogued, normalizeContent } from '../migration/legacy-catalogue.js';
 import { PROMPT_HOOK_DEFAULTS, promptHookTimeoutSec } from '../typesafe/prompt-hook.js';
-import { SESSION_HOOK_EVENTS } from '../sessions/session-hook.js';
+import { SESSION_HOOK_EVENTS, SESSION_HOOK_MATCHERS } from '../sessions/session-hook.js';
 import type { RulebookConfig } from '../../types.js';
 
 const execAsync = promisify(exec);
@@ -48,7 +48,8 @@ const execFileAsync = promisify(execFile);
  *   deadline plus a settings `timeout`; answers deny/ask, never allow.
  * - v8: the session journal hooks (`node <hook-main.js> session`), on by
  *   default: one entry per SESSION_HOOK_EVENTS. They record prompts, agents and
- *   turns; none of them runs per tool call or blocks a prompt.
+ *   turns, and what the operator answers in the question box (the one tool call
+ *   they run on); none of them blocks a prompt.
  * - The full-autonomy permission profile (F-011): `defaultMode: acceptEdits`
  *   plus a broad allow list so the model never stalls on permission prompts.
  *   Rulebook only sets defaultMode when absent and only ever removes its own
@@ -606,7 +607,7 @@ export async function applyClaudeSettings(
             upsertHook(
                 existing.hooks,
                 event,
-                undefined,
+                SESSION_HOOK_MATCHERS[event],
                 SESSION_HOOK_SIGNATURE,
                 'node',
                 SESSION_HOOK_TIMEOUT_SEC,

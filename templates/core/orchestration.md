@@ -265,7 +265,9 @@ know is yours to record with `rulebook_session`.
   until `checkpoint` closes them: `done:["r3: outcome"]`. A dropped request is
   closed too, with the reason.
 - **Waiting.** A request that needs the operator's answer (an approval, a choice)
-  stays open: `wait:["r3: push to main?"]` before you stop. It comes back as
+  stays open: `wait:["r3: push to main?"]`, then the question box (AskUserQuestion),
+  all open questions in one: the operator overlooks one that stands only in the text.
+  An agent cannot open the box; it hands its question to the main session. It comes back as
   waiting, not as unfinished, on each prompt until `done` closes it.
 - **Learning.** A prompt that corrects or accepts a result is marked, and asked for
   until `learned:["r3: what, where"]` answers it; `"r3: nothing new, because …"` is an

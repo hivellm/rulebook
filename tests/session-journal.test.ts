@@ -86,7 +86,11 @@ import {
     sessionState,
     type ProcessProbe,
 } from '../src/core/sessions/journal';
-import { sessionHook, SESSION_HOOK_EVENTS } from '../src/core/sessions/session-hook';
+import {
+    sessionHook,
+    SESSION_HOOK_EVENTS,
+    SESSION_HOOK_MATCHERS,
+} from '../src/core/sessions/session-hook';
 import {
     sessionCheckpointCommand,
     sessionListCommand,
@@ -1050,7 +1054,9 @@ describe('the way the operator works', () => {
             add: ['write the guide', 'publish'],
             wait: ['r3: publish now?'],
         });
-        expect(await fire('Stop', A, { background_tasks: [{ id: 'sh1' }] })).toBeNull();
+        const busy = await stop(A, 'building', [{ id: 'sh1' }]);
+        expect(busy).toMatch(/^HELD The operator overlooks .*r3 "publish"/);
+        expect(busy).not.toContain('guide');
         const held = (await stop(A, 'parser done'))!;
         expect(held).toMatch(/^HELD Still open and waiting for nobody: .*"write the guide"/);
         expect(held).not.toContain('publish');
@@ -1062,6 +1068,53 @@ describe('the way the operator works', () => {
         const off = { config: { sessions: { keepGoing: false } } };
         expect(await fire('Stop', B, { background_tasks: [] }, off)).toBeNull();
         expect(await fire('Stop', B, {})).toBeNull(); // what runs is not known
+    });
+});
+
+describe('the question box', () => {
+    const box = (answers: object, extra: object = {}) =>
+        fire('PostToolUse', A, {
+            tool_name: 'AskUserQuestion',
+            tool_input: { questions: [] },
+            tool_response: { answers },
+            ...extra,
+        });
+
+    it('holds a turn once for a question that stands only in the text', async () => {
+        await prompt(A, 'tidy the shelf');
+        const asks = 'The shelf is tidy.\n\n**Shall I throw the old labels away?**';
+        const held = await stop(A, asks);
+        expect(held).toMatch(/^HELD The operator overlooks .*throw the old labels away/);
+        expect(held).toContain('AskUserQuestion');
+        expect(await stop(A, asks)).toBeNull();
+        expect(await stop(A, 'Why did it fall? The screw was loose.')).toBeNull();
+        expect(await stop(A, 'Another one.\n\nBlue or green?')).toContain('Blue or green?');
+
+        const off = { config: { sessions: { questionBox: false } } };
+        const turn = { last_assistant_message: 'Red or grey?', background_tasks: [] };
+        expect(await fire('Stop', A, turn, off)).toBeNull();
+    });
+
+    it('keeps the answer as the word of the operator, also after a compaction', async () => {
+        await prompt(A, 'tidy the shelf');
+        await checkpoint(ROOT, { session: A, wait: ['r1: old labels away?'] });
+        expect(await prompt(A, 'hi')).toContain('ask it in the question box');
+        const text = await box({ 'Old labels away?': 'Yes, but keep the red one' });
+        expect(text).toContain('r1 "tidy the shelf"');
+        expect(await stop(A)).toBeNull();
+        expect(await prompt(A, 'so?')).toContain('remind them in one line');
+        const start = await fire('SessionStart', A, { source: 'compact' });
+        expect(start).toContain('"Old labels away?" → "Yes, but keep the red one"');
+
+        await checkpoint(ROOT, { session: A, wait: ['r1: and the red one?'] });
+        expect(await stop(A)).toContain('and the red one?');
+    });
+
+    it('hears nothing else: other tools, agents, an empty box', async () => {
+        expect(await box({ 'a?': 'b' }, { tool_name: 'Bash' })).toBeNull();
+        expect(await box({ 'a?': 'b' }, { agent_id: 'ag1' })).toBeNull();
+        expect(await box({})).toBeNull();
+        expect(files.has(journalFile(A))).toBe(false);
     });
 });
 
@@ -1085,8 +1138,9 @@ describe('when it stays out of the way', () => {
         expect(files.size).toBe(0);
     });
 
-    it('is installed on no per-tool event and decides nothing when nothing is due', async () => {
-        expect(SESSION_HOOK_EVENTS.filter((e) => e.includes('ToolUse'))).toEqual([]);
+    it('hears one tool only, the question box, and decides nothing when nothing is due', async () => {
+        const perTool = SESSION_HOOK_EVENTS.filter((e) => e.includes('ToolUse'));
+        expect(perTool.map((e) => SESSION_HOOK_MATCHERS[e])).toEqual(['AskUserQuestion']);
         for (const event of SESSION_HOOK_EVENTS) {
             const out = await sessionHook(
                 { hook_event_name: event, session_id: A, prompt: 'x', agent_id: '' },

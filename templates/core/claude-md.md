@@ -48,7 +48,7 @@ Changelog: a `rulebook changelog add` fragment per PR, never CHANGELOG.md edits.
 Hooks journal every prompt, subagent and turn in `.rulebook/sessions/`. Your part: `rulebook_session` `checkpoint` with the `session` id from the journal line (not there? `rulebook session --help`):
 - Several requests in one prompt, or work for later: `add`, one entry each.
 - After a block of work: `done:["r3: outcome"]` and `summary` (state, next step). What stays true goes in `keep`: the operator's rules, decisions with their reason, blocks, which uncommitted files are yours; `done:["k2"]` drops one. News on a request: `add:["r3: state"]`.
-- A question holds only its own request: `wait:["r3: question"]`, go on with the rest.
+- A question: `wait:["r3: question"]`, the rest first, then the question box (AskUserQuestion), not text.
 - Agents get the operator's words and `r3: …` as description. Back: look at the result yourself, against those words.
 - The operator's side panel, each step, in their language: `show:["r3: title", "agent-name: what it does now"]`.
 - Unfinished session and the operator says continue: `resume`, check the disk, go on. Handoff files only on request.

@@ -106,6 +106,8 @@ describe('claude-settings-manager (v7)', () => {
             for (const event of SESSION_HOOK_EVENTS) {
                 expect(hooks[event], event).toEqual([
                     {
+                        // Of all tool calls, only the question box.
+                        ...(event === 'PostToolUse' ? { matcher: 'AskUserQuestion' } : {}),
                         hooks: [
                             {
                                 type: 'command',

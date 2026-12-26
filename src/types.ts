@@ -265,6 +265,7 @@ export interface RulebookConfig {
     sessions?: {
         journal?: boolean; // default true; false + `rulebook update` removes the hooks
         uncommitted?: boolean; // default true: files changed over an hour ago and in no commit are named now and then
+        questionBox?: boolean; // default true: a turn that ends with a question only in the text is held once for the question box
         keepGoing?: boolean; // default true: a turn is held once per open request that waits for nobody
     };
     // Learning (v8, docs/guides/techniques.md): the project's own places for what it learns.
