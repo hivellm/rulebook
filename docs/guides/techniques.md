@@ -70,6 +70,7 @@ A project with its own folder of lessons goes on writing there. Name the places 
   "learning": {
     "lessons": ["Docs/Lessons"],
     "update": ["Docs/Rules", "Docs/Manual"],
+    "consolidate": ["Docs/Manual", "Shared"],
     "words": { "painting": ["pintura", "textura"], "skin": ["pele"] },
     "remind": true
   }
@@ -81,6 +82,11 @@ A project with its own folder of lessons goes on writing there. Name the places 
   first word of the file name; the sections **Cause**, **Fix** and **Check** are used
   when they are there.
 - `update`: named to the agent as the places a lesson may have to change.
+- `consolidate`: files or folders where lessons are gathered for others: a manual, a
+  submodule that shares the method. Once ten lessons were committed after the last
+  commit there, the agent is told at the start of a session, after a compaction and when
+  it writes the next lesson, to give the gathering to an agent. Any commit there counts
+  as gathered. Pushing stays with you.
 - `words`: other words for a technique, in the language you type. A name that is no
   technique is a subject: `skin` gathers the lessons with "skin" in their title. Leave out words that also
   mean something common: `pelos` (hairs) is "by the" in Portuguese, and brought the

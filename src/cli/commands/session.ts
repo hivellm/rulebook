@@ -6,6 +6,8 @@
  */
 
 import chalk from 'chalk';
+import { consolidationLine } from '../../core/tasks/consolidation.js';
+import { readLearningConfig } from '../../core/tasks/project-lessons.js';
 import {
     agentLabel,
     checkpoint,
@@ -124,6 +126,10 @@ export async function sessionCheckpointCommand(
         logOpen(view, log);
         const hint = checkpointHint(view, { keep, done, learned });
         if (hint) log(chalk.yellow(hint));
+        const gather = learned?.length
+            ? await consolidationLine(root, await readLearningConfig(root))
+            : null;
+        if (gather) log(chalk.yellow(gather));
         return 0;
     } catch (error) {
         log(chalk.red(error instanceof Error ? error.message : String(error)));

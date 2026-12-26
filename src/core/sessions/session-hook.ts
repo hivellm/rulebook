@@ -136,7 +136,13 @@ export async function sessionHook(
             const techniques = await techniqueLine(root);
             const operator = await operatorContext(ctx.home);
             const session = await startContext(view, others, operator?.length);
-            const parts = [session, operator, techniques, due(view)];
+            // Loaded only where it is used: it starts git.
+            const gather = learning.consolidate?.length
+                ? await (
+                      await import('../tasks/consolidation.js')
+                  ).consolidationLine(root, learning)
+                : null;
+            const parts = [session, operator, techniques, due(view), gather];
             return context('SessionStart', parts.filter(Boolean).join('\n'));
         }
         case 'UserPromptSubmit': {

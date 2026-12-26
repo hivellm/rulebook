@@ -622,7 +622,12 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 learned: args.learned,
                 note: args.summary,
             });
-            const hint = journal.checkpointHint(view, args);
+            const { consolidationLine } = await import('../../core/tasks/consolidation.js');
+            const { readLearningConfig } = await import('../../core/tasks/project-lessons.js');
+            const gather = args.learned?.length
+                ? await consolidationLine(root, await readLearningConfig(root))
+                : null;
+            const hint = [journal.checkpointHint(view, args), gather].filter(Boolean).join(' ');
             return ok({
                 session: view.id,
                 open: open(view),

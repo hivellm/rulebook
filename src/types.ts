@@ -270,6 +270,7 @@ export interface RulebookConfig {
     learning?: {
         lessons?: string[]; // folders with one markdown file per lesson; read into every brief
         update?: string[]; // rules, guides, manual: named when something has to be written down
+        consolidate?: string[]; // where lessons are gathered (manual, shared repository): named once ten did not reach it
         words?: Record<string, string[]>; // technique → other words that mean it, in any language
         remind?: boolean; // default true: corrections and accepted results are asked for
     };
