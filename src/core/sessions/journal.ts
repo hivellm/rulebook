@@ -805,6 +805,25 @@ export interface Returned {
     requests: SessionRequest[];
 }
 
+/**
+ * An agent that waits for a job of its own ends its turn like one that delivers; only its
+ * last words tell ("The build is running. I'll go on when it ends."). A report is longer.
+ */
+const OWN_JOB =
+    /\b(in the background|(is|are) (still |now |both )?(running|building|rendering|waiting)|still running|(go on|continue|carry on) when|wait(s|ing)? (in|for|behind)|(next|first) in line|as soon as|once the|when (it|they|either|the \w+)( \w+)? (ends?|finish(es)?|reports?)|em segundo plano|rodando)\b/i;
+const PAUSE_CHARS = 400;
+const LONGEST_JOB_MS = 60 * 60_000;
+
+function waitsForItsJob(agent: SessionAgent): boolean {
+    const words = agent.result ?? '';
+    return (
+        agent.status === 'stopped' &&
+        words.length <= PAUSE_CHARS &&
+        OWN_JOB.test(words) &&
+        Date.now() - Date.parse(agent.doneAt ?? '') < LONGEST_JOB_MS
+    );
+}
+
 /** A request may take this long to get its agent. */
 const TO_ASSIGN_MS = 5 * 60_000;
 
@@ -820,13 +839,17 @@ export async function agentWork(
     if (open.length === 0) return { returned: [], alone: [] };
     const cardsOf = (agents: SessionAgent[]) =>
         Promise.all(agents.map(async (agent) => ({ agent, card: await agentCard(view, agent) })));
-    const working = view.agents.filter((a) => a.status === 'running' && !only?.includes(a.id));
+    const working = view.agents.filter(
+        (a) => (a.status === 'running' || waitsForItsJob(a)) && !only?.includes(a.id)
+    );
     const running = await cardsOf(working);
     const free = open.filter((r) => !running.some(({ card }) => isOn(r, card)));
     const back = view.agents.filter((a) =>
         only
             ? only.includes(a.id)
-            : a.status === 'stopped' && (a.doneAt ?? '') >= (view.previousTurnAt ?? '')
+            : a.status === 'stopped' &&
+              !waitsForItsJob(a) &&
+              (a.doneAt ?? '') >= (view.previousTurnAt ?? '')
     );
     const returned: Returned[] = [];
     for (const { agent, card } of await cardsOf(back)) {

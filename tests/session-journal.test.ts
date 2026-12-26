@@ -1000,6 +1000,20 @@ describe('the way the operator works', () => {
         vi.useRealTimers();
     });
 
+    it('does not take an agent that waits for its own job for one that delivered', async () => {
+        const transcript_path = `${ROOT}/t/a.jsonl`;
+        files.set(`${ROOT}/t/a/subagents/agent-ag1.meta.json`, '{"description":"r1: paint it"}');
+        await fire('SessionStart', A, { source: 'startup', transcript_path });
+        await checkpoint(ROOT, { session: A, add: ['paint the saddle'] });
+        const say = async (last_assistant_message: string) => {
+            await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'producer' });
+            await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message });
+            return stop(A, 'ok', [{ id: 'sh1' }]);
+        };
+        expect(await say("The bake is running. I'll go on when it ends.")).toBeNull();
+        expect(await say('The saddle is painted: leather, iron, red cloth.')).toMatch(/Came back/);
+    });
+
     it('takes the main session for the one who has a request, while its command runs', async () => {
         const at = (id: string) => ({ id, agent_type: 'producer' });
         await checkpoint(ROOT, { session: B, add: ['a loading screen'] });
