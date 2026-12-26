@@ -9,10 +9,10 @@ import chalk from 'chalk';
 import {
     agentLabel,
     checkpoint,
+    checkpointHint,
     currentText,
     findSession,
     keptFacts,
-    keptHint,
     listSessions,
     oneLine,
     openRequests,
@@ -120,7 +120,7 @@ export async function sessionCheckpointCommand(
         const root = deps.projectRoot ?? process.cwd();
         const view = await checkpoint(root, { session, note, add, done, wait, keep, learned });
         logOpen(view, log);
-        const hint = keep?.length ? keptHint(view) : null;
+        const hint = checkpointHint(view, { keep, done, learned });
         if (hint) log(chalk.yellow(hint));
         return 0;
     } catch (error) {

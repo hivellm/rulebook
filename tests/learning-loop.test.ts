@@ -47,8 +47,10 @@ describe('learningSignal', () => {
         const config = { lessons: ['Docs/Lessons'], update: ['Docs/Rules'] };
         expect(learningPlaces(config)).toMatch(/Docs\/Lessons.*search it first.*Docs\/Rules/);
         expect(learningPlaces({})).toContain('rulebook learn add');
-        expect(signalLine('r3', 'correction', config)).toContain('learned:["r3: what, where"]');
-        expect(dueLine('', 9, config)).toContain('9 prompts since');
+        expect(signalLine('r3', 'correction', config)).toContain('learned:["r3: what, file"]');
+        const work = { pending: '', prompts: 9, compactions: 2, finished: 'r7 "bloom"' };
+        expect(dueLine(work, config)).toMatch(/9 prompt.* 2 compaction.*r7 "bloom"/);
+        expect(dueLine({ ...work, pending: 'r8 "x"' }, config)).toContain('yet: r8 "x"');
     });
 });
 

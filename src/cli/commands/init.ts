@@ -435,7 +435,7 @@ export async function initCommand(options: {
                 // v7.4: plus the fail-open Jev prompt hook (UserPromptSubmit)
                 // while TypeSafe is on and gate.promptHook.enabled is true (opt-in, v7.5),
                 // and the opt-in Jev tool gate (PreToolUse, gate.toolHook.enabled).
-                // v8: plus the session journal hooks, which record and never block
+                // v8: plus the session journal hooks, which record the work
                 // (sessions.journal: false turns them off). No orchestration enforcement (P0).
                 // Stale v5/v6 entries are stripped on sync. v7.5: OS scheduling
                 // as permissions.deny rules; Bash/Edit/Write auto-approval per

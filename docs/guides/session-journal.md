@@ -27,7 +27,9 @@ session, so parallel sessions never write the same file.
 
 Every event is flushed to disk before the work goes on. A line cut short by a
 power cut is skipped and does not damage the others. The hook never blocks a
-prompt, a turn or an agent, and does not run on tool calls. It takes about
+prompt or an agent and does not run on tool calls. It holds the end of a turn in one
+case, [once](techniques.md#nothing-is-lost-when-a-session-closes): something learned
+is not written down. It takes about
 0.15–0.35 s per event on Windows, a good part of it Node's own start-up.
 
 ### When a request closes

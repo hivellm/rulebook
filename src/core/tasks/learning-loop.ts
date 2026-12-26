@@ -5,14 +5,11 @@ import type { LearningConfig } from './project-lessons.js';
  * accepts has to be written down without the operator asking for it. The words
  * below only decide when to remind the agent, which then judges: they were tuned
  * on 884 real prompts, miss the subtle ones and take some questions for
- * corrections. A count of prompts covers what they miss.
+ * corrections. Work that went by with nothing written down covers what they miss.
  */
 
 /** `asked`: the operator had to say "write this down", what the loop is there to avoid. */
 export type LearningSignal = 'asked' | 'correction' | 'accepted';
-
-/** Prompts since the last record after which the agent is asked, signal or not. */
-export const PROMPTS_WITHOUT_RECORD = 8;
 
 const STATE =
     '(ficou|ficaram|ta|tao|esta|estao|ficando|continua)( (mui\\w*|bem|bastante|ainda|meio|tao|super|uma?|um pouco))*';
@@ -94,17 +91,40 @@ const HOW: Record<LearningSignal, string> = {
 export function signalLine(id: string, signal: LearningSignal, config: LearningConfig): string {
     return (
         `Learning: ${id} ${HOW[signal]} (${learningPlaces(config)}). ` +
-        `Then checkpoint learned:["${id}: what, where"], or "${id}: nothing new, because …".`
+        `Then checkpoint learned:["${id}: what, file"], or "${id}: nothing new, because …".`
     );
 }
 
-/** What is still not written down. */
-export function dueLine(pending: string, prompts: number, config: LearningConfig): string {
-    const what = pending
-        ? `not written down yet: ${pending}`
-        : `${prompts} prompts since anything was written down. Did a correction, an accepted result or a hard-won cause go by`;
+export interface LearningDue {
+    /** Corrections and accepted results by name; empty when only work went by. */
+    pending: string;
+    prompts: number;
+    compactions: number;
+    /** What was finished meanwhile, by name. */
+    finished: string;
+}
+
+/**
+ * What is still not written down. Named things are acted on; a bare count was passed
+ * over eight times out of eight (2026-12-26), so work is named by what it finished.
+ */
+export function dueLine(due: LearningDue, config: LearningConfig): string {
+    const compactions = due.compactions > 0 ? ` and ${due.compactions} compaction(s)` : '';
+    const what = due.pending
+        ? `not written down yet: ${due.pending}.`
+        : `nothing written down for ${due.prompts} prompt(s)${compactions}` +
+          (due.finished ? `; finished meanwhile: ${due.finished}` : '') +
+          '. Which cause, limit or way that failed did this work teach?';
     return (
-        `Learning: ${what}${pending ? '.' : '?'} Record it now, or give it to an agent: ${learningPlaces(config)}. ` +
-        'Then checkpoint learned:["rN: what, where"], or ["nothing new, because …"] for all of them.'
+        `Learning: ${what} Record it now, or give it to an agent: ${learningPlaces(config)}. ` +
+        'Then checkpoint learned:["rN: what, file"], or ["nothing new, because …"] for all of them.'
+    );
+}
+
+/** The same, when the turn is about to end with it still open. */
+export function gateLine(due: LearningDue, config: LearningConfig): string {
+    return (
+        `${dueLine(due, config)} This is asked once before you stop, so that closing the session loses nothing. ` +
+        'If the work it belongs to is not finished, say so in one line and stop. The operator has your last message: do not repeat it.'
     );
 }

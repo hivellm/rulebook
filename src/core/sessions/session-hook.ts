@@ -5,6 +5,7 @@ import {
     appendEvents,
     currentText,
     isUnfinished,
+    learningDue,
     journalEnabled,
     keptFacts,
     keptHint,
@@ -17,6 +18,7 @@ import {
     shortId,
     storedText,
     unrecorded,
+    workUnrecorded,
     type JournalEvent,
     type ListedSession,
     type SessionRequest,
@@ -25,17 +27,20 @@ import {
 import { promptTechniques, techniqueLine } from '../tasks/techniques.js';
 import {
     dueLine,
+    gateLine,
     learningSignal,
-    PROMPTS_WITHOUT_RECORD,
     signalLine,
+    type LearningDue,
 } from '../tasks/learning-loop.js';
 import type { RulebookConfig } from '../../types.js';
 
 /**
  * The `session` hook (v8): one handler for the six Claude Code events the
- * session journal needs. It records and informs; it never blocks a prompt, a
- * turn or an agent (the retired v6 handoff did, docs/analysis/session-auto-cleanup/
- * F-003). It adds context at session start, and on a prompt only while earlier
+ * session journal needs. It records and informs. It never blocks a prompt or an
+ * agent, and holds the end of a turn in one case: something learned is not written
+ * down and no agent is running. That happens once for the same debt, whatever the
+ * answer (the retired v6 handoff held every turn over a threshold, docs/analysis/
+ * session-auto-cleanup/ F-003). It adds context at session start, and on a prompt only while earlier
  * requests or agents are open or when it names a technique for the first time,
  * so an ordinary question costs no tokens.
  */
@@ -54,6 +59,7 @@ const LISTED_REQUESTS = 5;
 /** Of a longer list, this many are the oldest; the others are the newest. */
 const LISTED_OLDEST = 2;
 const LISTED_SESSIONS = 3;
+const WORK_ASKED_EVERY = 8;
 const REQUEST_CHARS = 120;
 /**
  * Kept facts are rules: they come back whole. Only when all of them together
@@ -97,13 +103,21 @@ export async function sessionHook(
 
     const learning = ctx.config?.learning ?? {};
     const remind = learning.remind !== false;
+    const owed = (view: SessionView, pending = unrecorded(view)): LearningDue => ({
+        pending: requestList(pending),
+        prompts: view.promptsSinceLearned,
+        compactions: view.compactionsSinceLearned,
+        finished: requestList(view.finishedSinceLearned),
+    });
     /** What still has to be written down, besides the prompt that is being answered. */
     const due = (view: SessionView, key?: string): string | null => {
         if (!remind) return null;
-        const pending = unrecorded(view).filter((r) => r.key !== key);
-        const many = view.promptsSinceLearned >= PROMPTS_WITHOUT_RECORD;
-        if (pending.length === 0 && (!many || unrecorded(view).length > 0)) return null;
-        return dueLine(requestList(pending), view.promptsSinceLearned, learning);
+        const all = unrecorded(view);
+        const pending = all.filter((r) => r.key !== key);
+        // Work without a name is asked about now and then, not on every prompt.
+        const now = key === undefined || view.promptsSinceLearned % WORK_ASKED_EVERY === 0;
+        const work = all.length === 0 && workUnrecorded(view) && now;
+        return pending.length > 0 || work ? dueLine(owed(view, pending), learning) : null;
     };
 
     await adoptPrefixJournal(root, id);
@@ -185,8 +199,14 @@ export async function sessionHook(
                 e: 'turn',
                 text: storedText(str(input.last_assistant_message)),
                 ...(running ? { running: running.map((a) => a.id) } : {}),
+                ...(input.stop_hook_active === true ? { held: true } : {}),
             });
-            return null;
+            // Already held once for this turn, by this hook or another.
+            if (!remind || input.stop_hook_active === true || running?.length) return null;
+            const view = await readSession(root, id);
+            if (!view || view.gated || !learningDue(view)) return null;
+            await appendEvents(root, id, [{ e: 'gate' }]);
+            return { decision: 'block', reason: gateLine(owed(view), learning) };
         }
         case 'SessionEnd':
             // `claude mcp add` and the like end a session that never started.
@@ -336,6 +356,7 @@ async function otherLine({ view, state }: ListedSession): Promise<string> {
     ];
     const open = openRequests(view);
     if (open.length > 0) parts.push(requestList(open));
+    if (learningDue(view)) parts.push('closed with something learned not written down');
     const agents = await agentList(view);
     if (agents) parts.push(`agents: ${agents}`);
     const note = view.notes[view.notes.length - 1];

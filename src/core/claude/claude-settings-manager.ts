@@ -48,7 +48,7 @@ const execFileAsync = promisify(execFile);
  *   deadline plus a settings `timeout`; answers deny/ask, never allow.
  * - v8: the session journal hooks (`node <hook-main.js> session`), on by
  *   default: one entry per SESSION_HOOK_EVENTS. They record prompts, agents and
- *   turns; they never block, and none of them runs per tool call.
+ *   turns; none of them runs per tool call or blocks a prompt.
  * - The full-autonomy permission profile (F-011): `defaultMode: acceptEdits`
  *   plus a broad allow list so the model never stalls on permission prompts.
  *   Rulebook only sets defaultMode when absent and only ever removes its own

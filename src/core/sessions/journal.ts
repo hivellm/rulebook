@@ -55,10 +55,12 @@ export type JournalEvent =
     | { e: 'agent'; id: string; type: string }
     | { e: 'agent-done'; id: string; result: string }
     /** `running`: ids of the background agents still running, when Claude Code reports them. */
-    | { e: 'turn'; text: string; running?: string[] }
+    | { e: 'turn'; text: string; held?: boolean; running?: string[] }
     /** Another session took over everything that was open. */
     | { e: 'moved'; to: string }
     | { e: 'restate'; id: string; text: string }
+    /** The end of a turn was held once, because something learned was not written down. */
+    | { e: 'gate' }
     | { e: 'end'; reason: string };
 
 type StoredEvent = JournalEvent & { t: string };
@@ -121,6 +123,12 @@ export interface SessionView {
     briefed: string[];
     /** Prompts of the operator since the agent last wrote down what it learned. */
     promptsSinceLearned: number;
+    /** Compactions since then: each one is hours of work whose details are gone. */
+    compactionsSinceLearned: number;
+    /** Requests closed by name since then. */
+    finishedSinceLearned: SessionRequest[];
+    /** The end of a turn was already held for what is due now. */
+    gated: boolean;
     /** What it wrote down, as it said it. */
     learned: Array<{ at: string; text: string }>;
     /** A reminder between prompts is due: a turn ended since the last signal, none was given. */
@@ -226,6 +234,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
         kept: [],
         briefed: [],
         promptsSinceLearned: 0,
+        compactionsSinceLearned: 0,
+        finishedSinceLearned: [],
+        gated: false,
         learned: [],
         nudgeDue: false,
     };
@@ -233,6 +244,12 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
     const close = (request: SessionRequest, outcome?: string): void => {
         request.open = false;
         if (outcome) request.outcome = outcome;
+    };
+    const settled = (): void => {
+        view.promptsSinceLearned = 0;
+        view.compactionsSinceLearned = 0;
+        view.finishedSinceLearned = [];
+        view.gated = false;
     };
     for (const event of events) {
         // Any later activity means the session was reopened after its end.
@@ -243,6 +260,10 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 view.pid = event.pid;
                 view.transcript = event.transcript ?? view.transcript;
                 view.briefed = [];
+                if (event.source === 'compact') {
+                    view.compactionsSinceLearned++;
+                    view.gated = false;
+                }
                 // Compaction keeps the process and its agents; every other start is a new one.
                 if (event.source !== 'compact') {
                     for (const a of view.agents) if (a.status === 'running') a.status = 'lost';
@@ -255,6 +276,7 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 }
                 if (event.signal) {
                     nudged = false;
+                    view.gated = false;
                     view.nudgeDue = false;
                 }
                 view.requests.push({
@@ -278,12 +300,15 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                 break;
             }
             case 'learned':
-                view.promptsSinceLearned = 0;
+                settled();
                 view.learned.push({ at: event.t, text: event.text });
                 for (const r of view.requests) {
                     if (!event.id || r.id === event.id) r.signal = undefined;
                 }
                 if (unrecorded(view).length === 0) view.nudgeDue = false;
+                break;
+            case 'gate':
+                view.gated = true;
                 break;
             case 'nudge':
                 nudged = true;
@@ -298,7 +323,10 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             }
             case 'done': {
                 const request = view.requests.find((r) => r.id === event.id);
-                if (request) close(request, event.outcome);
+                if (request) {
+                    close(request, event.outcome);
+                    view.finishedSinceLearned.push(request);
+                }
                 const fact = view.kept.find((k) => k.id === event.id);
                 if (fact) fact.open = false;
                 break;
@@ -340,7 +368,11 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             }
             case 'turn': {
                 if (!nudged && unrecorded(view).length > 0) view.nudgeDue = true;
-                view.lastTurn = event.text || view.lastTurn;
+                // After a hold the agent only adds a line: what it told the operator came before.
+                view.lastTurn =
+                    event.held && view.lastTurn && event.text
+                        ? `${view.lastTurn}\n\n${event.text}`
+                        : event.text || view.lastTurn;
                 settleAgents(view.agents, event.running);
                 if (view.agents.some((a) => a.status === 'running')) break;
                 // One prompt, one finished turn, nothing in the background: answered.
@@ -357,6 +389,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
                     if (r.open) close(r, `continued in session ${shortId(event.to)}`);
                 }
                 for (const a of view.agents) a.status = 'stopped';
+                // What was still to be written down went along.
+                for (const r of view.requests) r.signal = undefined;
+                settled();
                 break;
             case 'end':
                 view.ended = event.reason;
@@ -424,6 +459,17 @@ export const currentText = (r: Pick<SessionRequest, 'text' | 'now'>): string => 
 export const unrecorded = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.signal);
 
+/** Prompts in a row with nothing written down before it is asked for anyway. */
+const PROMPTS_WITHOUT_RECORD = 8;
+
+/** Work went by with nothing written down, whatever the words of the prompts were. */
+export const workUnrecorded = (view: SessionView): boolean =>
+    view.promptsSinceLearned >= PROMPTS_WITHOUT_RECORD || view.compactionsSinceLearned > 0;
+
+/** Whether closing this session now would lose something it learned. */
+export const learningDue = (view: SessionView): boolean =>
+    unrecorded(view).length > 0 || workUnrecorded(view);
+
 export const waitingRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open && r.waiting);
 
@@ -442,6 +488,19 @@ export function keptHint(view: SessionView): string | null {
     );
 }
 
+/** What the answer to a checkpoint adds: the end of a block is when its lesson is fresh. */
+export function checkpointHint(
+    view: SessionView,
+    input: Pick<CheckpointInput, 'done' | 'keep' | 'learned'>
+): string | null {
+    const lesson =
+        input.done?.some((d) => /^\s*r/i.test(d)) && !input.learned?.length && learningDue(view)
+            ? 'What did the closed work teach? learned:["r3: what, file"], or "r3: nothing new, because …".'
+            : null;
+    const kept = input.keep?.length ? keptHint(view) : null;
+    return [lesson, kept].filter(Boolean).join(' ') || null;
+}
+
 export const openAgents = (view: SessionView): SessionAgent[] =>
     view.agents.filter((a) => a.status !== 'stopped');
 
@@ -449,7 +508,8 @@ export const openAgents = (view: SessionView): SessionAgent[] =>
 export function isUnfinished(view: SessionView, state: SessionState): boolean {
     return (
         openRequests(view).length > 0 ||
-        (state !== 'active' && view.agents.some((a) => a.status === 'running'))
+        (state !== 'active' &&
+            (learningDue(view) || view.agents.some((a) => a.status === 'running')))
     );
 }
 
@@ -548,8 +608,8 @@ export async function agentLabel(
 }
 
 const DONE_ENTRY = /^([rk]\d+)(?:\s*[:—–-]\s*([\s\S]*))?$/i;
-/** News on a request; agents also write it without the colon ("r47 light done"). */
-const NEWS_ENTRY = /^(r\d+)(?:\s*[:—–-]\s*|\s+)([\s\S]+)$/i;
+/** News on a request; agents also write "r47 light done" and "state r47: light done". */
+const NEWS_ENTRY = /^(?:state\s+)?(r\d+)(?:\s*[:—–-]\s*|\s+)([\s\S]+)$/i;
 
 export interface CheckpointInput {
     session: string;
@@ -560,9 +620,34 @@ export interface CheckpointInput {
     /** `r3: what the operator has to answer`; also for a request of this same call. */
     wait?: string[];
     keep?: string[];
-    /** `r3: what was learned, where`; without an id it answers for all that is due. */
+    /** `r3: what was learned, file`; without an id it answers for all that is due. */
     learned?: string[];
     note?: string;
+}
+
+/**
+ * Whether an answer about learning can be believed: it names a file that is there, a
+ * recorded lesson, or says that nothing was new. "An agent will write it" is neither.
+ */
+function isWrittenDown(root: string, text: string): boolean {
+    if (/\b(nothing new|nada (de )?novo)\b/i.test(text)) return true;
+    const words = text.split(/\s+/);
+    // Folder names may have spaces: a path is up to five words.
+    return words.some((_, i) =>
+        [1, 2, 3, 4, 5].some((n) => {
+            const name = words
+                .slice(i, i + n)
+                .join(' ')
+                .replace(/^[\s"'`(<[]+|(:\d+)?[\s"'`)>\].,;:]*$/g, '');
+            if (/^\d{4}-\d\d-\d\dT/.test(name)) {
+                return existsSync(path.join(root, '.rulebook', 'learnings', `${name}.md`));
+            }
+            return (
+                /[^\s.]\.\w+$/.test(name) &&
+                existsSync(path.isAbsolute(name) ? name : path.join(root, name))
+            );
+        })
+    );
 }
 
 /** Record progress. An unknown session starts a journal, for tools without hooks. */
@@ -629,6 +714,12 @@ export async function checkpoint(root: string, input: CheckpointInput): Promise<
         }
         const text = (match ? match[2] : entry)?.trim();
         if (!text) throw new Error(`"${entry}" does not say what was learned, or why nothing was`);
+        if (!isWrittenDown(root, text)) {
+            throw new Error(
+                `"${oneLine(entry, 80)}" names no file that exists: write it down first, then say "what, path/to/file.md"` +
+                    ' (or the id of the learning, or "nothing new, because …"). What an agent will still write stays due'
+            );
+        }
         events.push({ e: 'learned', ...(id ? { id } : {}), text: storedText(text, Infinity) });
     }
     if (input.note?.trim()) events.push({ e: 'note', text: storedText(input.note, Infinity) });
@@ -691,6 +782,14 @@ export async function resumeSession(
         const text = `Write down what was learned from: ${oneLine(r.text, 300)}`;
         const origin = `${shortId(from.id)}/${r.id}`;
         events.push(requestEvent(text, { from: origin, signal: r.signal }));
+    }
+    if (workUnrecorded(from) && unrecorded(from).length === 0) {
+        const finished = from.finishedSinceLearned.map((r) => oneLine(currentText(r), 80));
+        const text =
+            `Write down what session ${shortId(from.id)} learned and closed without recording` +
+            (finished.length > 0 ? `; it finished: ${finished.slice(-5).join('; ')}` : '') +
+            (from.transcript ? `. Transcript: ${from.transcript}` : '');
+        events.push(requestEvent(text, { from: shortId(from.id), signal: 'asked' }));
     }
     for (const a of agents) {
         if (a.status === 'stopped') continue;

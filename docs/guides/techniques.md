@@ -38,12 +38,23 @@ with the words you use when you ask for that work. Both come from the
 You should not have to say "write this down". When a prompt reads as a correction
 ("the wing came out stiff", "ja falei") or as an accepted result ("ficou
 excelente"), the agent is told so together with the prompt, and asked again until
-it answers with `checkpoint` `learned:["r3: what, where"]`. "Nothing new, because …"
-is an answer too. After eight prompts with nothing written down it is asked anyway.
+it answers with `checkpoint` `learned:["r3: what, file"]`. The file has to exist: "an
+agent will write it" stays due. "Nothing new, because …" is an answer too. Work that
+goes by without such words counts as well: after a compaction, or eight prompts, with
+nothing written down the agent is asked what the finished requests taught.
 `rulebook session show <id>` lists what was learned and what is still due.
 
 The words are a rough filter in Portuguese and English: they decide when to
 remind, not what is true. The agent judges.
+
+### Nothing is lost when a session closes
+
+- **Before the last message.** When a turn ends with no agent running and something
+  learned not written down, the hook holds it once and names what is missing. The
+  agent writes it down, says why there is nothing new, or says that the work goes on.
+  It is not held again for the same debt.
+- **When the window closes anyway** (crash, change of account), the next session of the
+  project is told, and `resume` hands the debt over by name, with the transcript.
 
 An agent that is sent to do something in a technique gets its lessons at the start
 too, and is asked to report what it learned.
@@ -71,7 +82,7 @@ A project with its own folder of lessons goes on writing there. Name the places 
 - `update`: named to the agent as the places a lesson may have to change.
 - `words`: other words for a technique, in the language you type. A name that is no
   technique is a subject: `skin` gathers the lessons with "skin" in their title.
-- `remind`: `false` turns the reminders off.
+- `remind`: `false` turns the reminders and the hold off.
 
 What depends on the agent: judging what a correction teaches, reading the brief when the
 prompt does not name the technique, and writing a useful check. Rulebook counts, sorts and brings back; it does not judge

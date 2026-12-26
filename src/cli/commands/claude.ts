@@ -51,7 +51,7 @@ export async function claudeSetupCommand(options: ClaudeSetupOptions = {}): Prom
         // profile; v7.4 adds the fail-open Jev prompt hook (UserPromptSubmit)
         // while TypeSafe is on and gate.promptHook.enabled is true (opt-in, v7.5), and the
         // opt-in Jev tool gate (PreToolUse) under gate.toolHook.enabled; v8
-        // adds the session journal hooks, which record and never block
+        // adds the session journal hooks, which record the work
         // (sessions.journal: false turns them off). No orchestration
         // enforcement (P0). Stale v5/v6 entries self-heal on sync via LEGACY_SIGNATURES.
         const { readConfigFile } = await import('../../core/typesafe/gate.js');

@@ -622,7 +622,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                 learned: args.learned,
                 note: args.summary,
             });
-            const hint = args.keep?.length ? journal.keptHint(view) : null;
+            const hint = journal.checkpointHint(view, args);
             return ok({
                 session: view.id,
                 open: open(view),
@@ -684,7 +684,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     .array(z.string())
                     .optional()
                     .describe('checkpoint: rules/decisions that stay valid'),
-                learned: z.array(z.string()).optional().describe('checkpoint: "r3: what, where"'),
+                learned: z.array(z.string()).optional().describe('checkpoint: "r3: what, file"'),
                 from: z.string().optional().describe('resume: session id'),
                 summary: z.string().optional().describe('end|checkpoint: state, next step'),
                 projectId: projectIdSchema,
@@ -797,7 +797,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                     } catch {
                         // no learnings yet
                     }
-                    const { isUnfinished, listSessions } =
+                    const { isUnfinished, listSessions, learningDue } =
                         await import('../../core/sessions/journal.js');
                     const { requestList } = await import('../../core/sessions/session-hook.js');
                     const unfinished = (await listSessions(root))
@@ -808,6 +808,7 @@ export function registerV7Tools(server: McpServer, ctx: ToolContext): void {
                             state,
                             lastAt: view.lastAt,
                             open: requestList(view.requests.filter((r) => r.open)),
+                            ...(learningDue(view) ? { learningNotRecorded: true } : {}),
                             ...(view.notes.length > 0
                                 ? { checkpoint: view.notes[view.notes.length - 1].text }
                                 : {}),

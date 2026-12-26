@@ -100,6 +100,7 @@ async function fire(
         { hook_event_name: event, session_id: session, ...fields },
         { projectRoot: ROOT, config: options.config ?? null, pid: options.pid ?? LIVE_PID }
     )) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } } | null;
+    if (out && 'decision' in out) return `HELD ${(out as unknown as { reason: string }).reason}`;
     if (out) expect(out.hookSpecificOutput.hookEventName).toBe(event);
     return out?.hookSpecificOutput.additionalContext ?? null;
 }
@@ -422,6 +423,8 @@ describe('checkpoint', () => {
         expect(await prompt(A, 'next')).toContain('r1 "form done, bake missing"');
         const loose = await checkpoint(ROOT, { session: A, add: ['r1 bake done'] });
         expect(loose.requests[0].now).toBe('bake done');
+        const said = await checkpoint(ROOT, { session: A, add: ['state r1: paint next'] });
+        expect(said.requests[0].now).toBe('paint next');
         await checkpoint(ROOT, { session: A, add: ['r1: form done, bake missing'] });
 
         const moved = await resumeSession(ROOT, { session: B, from: A });
@@ -456,7 +459,7 @@ describe('checkpoint', () => {
         const notice = () => say('<task-notification>x</task-notification>');
         expect(await say('the wing looks bad')).toMatch(/r1 reads as a correction.*Docs\/Lessons/);
         expect(await notice()).toBeNull(); // still at it
-        await stop(A, 'fixed');
+        await stop(A, 'fixed', [{ id: 'ag1', agent_type: 'producer' }]);
         expect(await notice()).toContain('not written down yet: r1 "the wing looks bad"');
         expect(await notice()).toBeNull(); // once between prompts
         expect(await say('open the catalogue')).toContain('not written down yet: r1');
@@ -464,10 +467,10 @@ describe('checkpoint', () => {
         await expect(checkpoint(ROOT, { session: A, learned: ['r1'] })).rejects.toThrow(
             'does not say'
         );
-        await checkpoint(ROOT, {
-            session: A,
-            learned: ['r1: taut membrane, Docs/Lessons/wing.md'],
-        });
+        const learned = ['r1: taut membrane, Docs/Lessons/wing.md'];
+        await expect(checkpoint(ROOT, { session: A, learned })).rejects.toThrow('no file');
+        files.set(`${ROOT}/Docs/Lessons/wing.md`, '# Wing');
+        await checkpoint(ROOT, { session: A, learned });
         await stop(A, 'done');
         expect((await say('and now?')) ?? '').not.toContain('written down');
         const lines: string[] = [];
@@ -484,8 +487,63 @@ describe('checkpoint', () => {
             }
             return last;
         };
-        expect(await ask(A, {})).toContain('8 prompts since anything was written down');
+        expect(await ask(A, {})).toContain('nothing written down for 8 prompt(s)');
         expect(await ask(B, { learning: { remind: false } })).toBeNull();
+    });
+
+    it('holds the end of a turn once while something learned is not written down', async () => {
+        await prompt(A, 'the wing looks bad');
+        const agent = [{ id: 'ag1', agent_type: 'producer' }];
+        expect(await stop(A, 'agent on it', agent)).toBeNull();
+        expect(await stop(A, 'Fixed: taut now.')).toMatch(/^HELD .*r1 "the wing looks bad".*once/);
+        const again = { last_assistant_message: 'Not finished yet.', stop_hook_active: true };
+        expect(await fire('Stop', A, again)).toBeNull();
+        expect((await readSession(ROOT, A))!.lastTurn).toBe(
+            'Fixed: taut now.\n\nNot finished yet.'
+        );
+        await prompt(A, 'open the catalogue');
+        expect(await stop(A)).toBeNull(); // the same debt is not asked twice
+
+        await prompt(A, 'the tail is wrong');
+        expect(await stop(A)).toContain('HELD');
+        await checkpoint(ROOT, { session: A, learned: ['nothing new, because both were typos'] });
+        await prompt(A, 'the horn is wrong');
+        await checkpoint(ROOT, { session: A, learned: ['r4: nada novo, era so escala'] });
+        expect(await stop(A)).toBeNull();
+        const off = { config: { learning: { remind: false } } };
+        await prompt(B, 'the wing looks bad');
+        expect(await fire('Stop', B, { last_assistant_message: 'x' }, off)).toBeNull();
+    });
+
+    it('takes a compaction as work that taught something, named by what it finished', async () => {
+        await prompt(A, 'motion blur');
+        await checkpoint(ROOT, { session: A, add: ['depth of field'], done: ['r1: two layers'] });
+        const text = await fire('SessionStart', A, { source: 'compact' });
+        expect(text).toMatch(/nothing written down for 1 prompt.*1 compaction.*r1 "motion blur"/);
+        expect(await stop(A)).toContain('HELD');
+        await fire('SessionEnd', A, { reason: 'other' });
+
+        await checkpoint(ROOT, { session: A, done: ['r2'] });
+        await fire('SessionEnd', A, { reason: 'other' });
+        expect(await fire('SessionStart', B, { source: 'startup' })).toContain(
+            'closed with something learned not written down'
+        );
+        const { session } = await resumeSession(ROOT, { session: B, from: A });
+        expect(session.requests[0].text).toMatch(/session aaaaaaaa learned.*finished: motion blur/);
+        expect(session.requests[0].signal).toBe('asked');
+        expect(isUnfinished((await readSession(ROOT, A))!, 'ended')).toBe(false);
+    });
+
+    it('takes a file that exists for an answer, not a promise', async () => {
+        files.set(`${ROOT}/Races/Big Wolf/notes.md`, '#');
+        files.set(`${ROOT}/.rulebook/learnings/2026-12-26T10-00-00-x.md`, '#');
+        const say = (text: string) => checkpoint(ROOT, { session: A, add: ['x'], learned: [text] });
+        for (const promise of ['agent legs writes the lesson', 'see Docs/none.md', 'in Races/']) {
+            await expect(say(promise)).rejects.toThrow('no file that exists');
+        }
+        await say('fur by weight (Races/Big Wolf/notes.md:12).');
+        await say('kept as 2026-12-26T10-00-00-x');
+        expect((await readSession(ROOT, A))!.learned).toHaveLength(2);
     });
 
     it('hands what was not written down to the session that resumes', async () => {
@@ -607,7 +665,7 @@ describe('when it stays out of the way', () => {
         expect(files.size).toBe(0);
     });
 
-    it('is installed on no per-tool event and never answers with a decision', async () => {
+    it('is installed on no per-tool event and decides nothing when nothing is due', async () => {
         expect(SESSION_HOOK_EVENTS.filter((e) => e.includes('ToolUse'))).toEqual([]);
         for (const event of SESSION_HOOK_EVENTS) {
             const out = await sessionHook(
