@@ -251,9 +251,14 @@ export async function sessionHook(
             const lesson = remind && !view.gated && owes;
             // A command in the background: the turn ends to wait for it.
             const idle = Array.isArray(input.background_tasks) && !input.background_tasks.length;
+            // Work that came along was stopped where it was: the first prompt here may only
+            // ask what is on the list.
+            const arrived = (r: SessionRequest): boolean => !!r.from && view.prompts <= 1;
             const left =
                 idle && ctx.config?.sessions?.keepGoing !== false && !paused(view, input)
-                    ? openRequests(view).filter((r) => !r.waiting && !view.heldFor.includes(r.id))
+                    ? openRequests(view).filter(
+                          (r) => !r.waiting && !arrived(r) && !view.heldFor.includes(r.id)
+                      )
                     : [];
             if (!lesson && left.length === 0) return null;
             await appendEvents(root, id, [

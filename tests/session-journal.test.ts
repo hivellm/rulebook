@@ -848,6 +848,15 @@ describe('the way the operator works', () => {
         expect(checkpointHint(less, {})).toBeNull();
     });
 
+    it('does not push work that was just taken over before the operator says go', async () => {
+        await checkpoint(ROOT, { session: A, add: ['port the parser'] });
+        await resumeSession(ROOT, { session: B, from: A });
+        await prompt(B, 'tell me what is on the list');
+        expect(await stop(B, 'the parser')).toBeNull();
+        await prompt(B, 'go on');
+        expect(await stop(B, 'done for now')).toContain('port the parser');
+    });
+
     it('leaves a session alone that a script started: its last message is the result', async () => {
         const transcript_path = `${ROOT}/t/p.jsonl`;
         await fire('UserPromptSubmit', A, { prompt: 'the wing looks bad', transcript_path });
