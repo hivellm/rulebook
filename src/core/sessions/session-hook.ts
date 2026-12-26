@@ -271,7 +271,7 @@ const PAUSED =
 
 /** The whole prompt is an order to stop; "stop doing X" is another thing. */
 const STOP =
-    /^(para|pare|parar|pausa|stop)( (tudo|ai|aí|agora|já|ja|isso|por favor|pfv|everything|now|please))*[\s.!]*$/i;
+    /^(para|pare|parar|pausa|stop)( (tudo|ai|aí|agora|já|ja|isso|por favor|pfv|everything|now|please|(o )?(oq|que|q) (vc|voc[eê]|tu) (t[aá]|est[aá]s?) fazendo|what you are doing))*[\s.!]*$/i;
 
 const lastAsked = (view: SessionView): string => view.lastPrompt?.text.trim() ?? '';
 

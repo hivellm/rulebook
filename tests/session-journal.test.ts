@@ -805,6 +805,8 @@ describe('the way the operator works', () => {
         await prompt(A, 'the wing looks bad');
         await prompt(A, 'para');
         expect(await stop(A, 'Parei tudo.')).toBeNull();
+        await prompt(A, 'para oq vc ta fazendo');
+        expect(await stop(A, 'ok')).toBeNull();
         await prompt(A, 'para de criar pasta');
         expect(await stop(A, 'ok')).toContain('port the parser');
     });
