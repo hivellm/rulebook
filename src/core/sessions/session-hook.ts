@@ -287,12 +287,17 @@ function fairShare(texts: readonly string[], total: number): number {
     return Infinity;
 }
 
-/** `r3 "…"; r4 "…" (+2 more)`, oldest first; a long list shows both ends. */
-export function requestList(requests: readonly SessionRequest[]): string {
+/**
+ * `r3 "…"; r4 "…" (+2 more)`, oldest first. A long list shows the newest, and of the
+ * others the next few at each turn: with fixed ends, one in the middle was never named.
+ */
+export function requestList(requests: readonly SessionRequest[], turn = 0): string {
+    const older = requests.slice(0, LISTED_OLDEST - LISTED_REQUESTS);
+    const from = (turn * LISTED_OLDEST) % Math.max(1, older.length);
     const listed =
         requests.length > LISTED_REQUESTS
             ? [
-                  ...requests.slice(0, LISTED_OLDEST),
+                  ...[...older, ...older].slice(from, from + LISTED_OLDEST),
                   ...requests.slice(LISTED_OLDEST - LISTED_REQUESTS),
               ]
             : requests;
@@ -348,7 +353,7 @@ export async function promptContext(
                 ? `${earlier.length} are open: go through \`rulebook session show ${session}\` and close in one call all that are done or replaced. `
                 : '';
         lines.push(
-            `Still open from before: ${requestList(earlier)}. ${all}Finish them too, or close what is done: ` +
+            `Still open from before: ${requestList(earlier, view.prompts - 1)}. ${all}Finish them too, or close what is done and the operator has seen: ` +
                 `rulebook_session {action:"checkpoint", session:"${session}", done:["${earlier[0].id}: outcome"]}.`
         );
     }
@@ -384,7 +389,7 @@ export async function startContext(
     }
     const open = openRequests(view);
     if (open.length > 0) {
-        lines.push(`Open in this session: ${requestList(open)}.`);
+        lines.push(`Open in this session: ${requestList(open, view.prompts)}.`);
         const lost = await agentList(view);
         if (lost) lines.push(`Agents without a recorded result: ${lost}.`);
         const note = view.notes[view.notes.length - 1];

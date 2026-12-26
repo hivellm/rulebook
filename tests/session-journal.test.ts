@@ -463,6 +463,13 @@ describe('checkpoint', () => {
         expect(text).toContain(
             'r1 "work 1"; r2 "work 2"; r10 "work 10"; r11 "work 11"; r12 "work 12" (+7 more)'
         );
+        // Those in the middle take turns: each one is named within a few prompts.
+        let named = text;
+        for (let i = 0; i < 4; i++) {
+            await stop(A, 'ok', [{ id: 'sh1' }]);
+            named += await prompt(A, `next ${i}`);
+        }
+        for (const one of add) expect(named).toContain(`"${one}"`);
     });
 
     it('gives a subagent that compacts nothing of the session, and records no start', async () => {
