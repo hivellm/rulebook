@@ -28,24 +28,28 @@ const RULE =
 const CORRECTION = new RegExp(
     '\\b(' +
         [
-            'errad[oa]s?|exager(ou|ad[oa]s?|aram)',
+            'errad[oa]s?|exag[eo]r(ou|ad[oa]s?|aram)',
             `${NOT} (pode|podem|podemos) (mais |voltar a )?(acontecer|ter|ser)`,
             'jamais|nunca mais',
             `(ja|eu) (te )?(falei|disse|pedi)|${NOT} (te )?(mandei|pedi)`,
-            `${NOT} (e|era) (pra|para)`,
+            `${NOT} (e|era) (pra|para|pro|pros|pras)`,
             `${NOT} (to )?(gostei|gostando|curti)`,
             `${NOT} (ficou|ta|tao|esta) (\\w+ )?(bom|boa|legal|certo|natural)`,
             `${NOT} \\w+ (certo|direito)`,
             'err(o|os|inhos?|ad[oa]s?|adamente)|defeitos?|caroco\\w*|distorc(ao|oes)|distorcid[oa]s?|deformac\\w*|pessim\\w*',
-            // "tem q deixar o nariz menos poroso", "faz umas unhas mais malignas neh"
+            // "tem q deixar o titulo menor", "faz uma capa mais alegre neh"
             '(tem|tinha) (q|que) (deixar|melhorar|arrumar|corrigir|consertar|ajustar|detalhar|refazer|mudar|tirar|aumentar|diminuir)',
             '(mais|menos) \\w+ (ne|neh|po|poh|porra)',
             '(poderia|podia|deveria) (ta|estar|ter)',
             'parad[oa]s? (pq|porque|por que)',
-            // "isso n ta nem perto do outro", "ta muito mal formatada", "vc n ta atualizando de fato"
+            // "nem perto do modelo", "ta mal formatada", "vc n ta salvando"
             'nem perto d\\w+|muito melhor (q|que) (isso|esse|essa)|mal (feit|formatad|organizad|posicionad|acabad)[oa]s?',
             `(vc|voce) ${NOT} (ta|esta) \\w+ndo`,
             `(vc|voce|tu) (ja |se )?esqueceu|${NOT} faz (o menor|nenhum) sentido|solucao (\\w+ )?(porca|ruim|burra)|gambiarra`,
+            // "saiu com uns erros", "a lentidao ainda continua", "gastou todos os creditos"
+            '(vari[oa]s|muit[oa]s|uns|umas) (problemas?|erros?|bugs?|falhas?)|ainda continua',
+            '(explodiu|estourou|gastou|queimou) (\\w+ ){0,3}(tokens?|limites?|creditos?)',
+            '(vc|voce|tu) e (bem |muito )?(ruim|pessimo|burro)|totalmente (escur|pret|branc)[oa]s?|passando (por )?dentro d\\w+',
             'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
             'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',
             '(uma?|q|que) (\\w+ )?(merda|lixo|bosta|porcaria)',

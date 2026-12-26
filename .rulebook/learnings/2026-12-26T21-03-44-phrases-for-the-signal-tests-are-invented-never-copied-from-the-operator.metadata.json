@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-26T21-03-44-phrases-for-the-signal-tests-are-invented-never-copied-from-the-operator",
+  "title": "Phrases for the signal tests are invented, never copied from the operator",
+  "content": "Cause: real prompts were pasted as test cases because they showed the miss; this repository is public. Fix: write another sentence with the same grammar in a neutral subject (a report, a page), and compare with the real prompts only in a throw-away run.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-26T21:03:44.584Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-26T21:03:44.584Z",
+  "technique": "observe-sessions",
+  "check": "Before a commit that touches learning-loop: no test line or comment is a prompt found in a session journal"
+}

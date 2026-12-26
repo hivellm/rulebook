@@ -696,7 +696,7 @@ describe('checkpoint', () => {
         );
         const lines: string[] = [];
         const deps = { projectRoot: ROOT, log: (l: string) => void lines.push(l) };
-        await prompt(A, 'where are my mannequins?');
+        await prompt(A, 'where is my cover?');
         await sessionCheckpointCommand(A, { add: ['r1: concepts v1 refused'] }, deps);
         expect(lines.join('\n')).toContain('Hands lie on the thigh → check: Thumb side in front.');
         lines.length = 0;
@@ -823,7 +823,7 @@ describe('the way the operator works', () => {
 
     it('a question and a stop are closed by the answer, also with agents at work', async () => {
         await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'producer' });
-        for (const p of ['port the parser', 'kd meus manequins ?', 'pq ta escuro ?', 'para'])
+        for (const p of ['port the parser', 'kd o relatorio ?', 'pq ta escuro ?', 'para'])
             await prompt(A, p);
         const running = [{ id: 'ag1', type: 'subagent', status: 'running' }];
         await fire('Stop', A, { last_assistant_message: 'here', background_tasks: running });
@@ -873,12 +873,12 @@ describe('the way the operator works', () => {
     it('does not hold a session that was paused on purpose', async () => {
         await checkpoint(ROOT, { session: A, add: ['port the parser'] });
         expect(await stop(A, 'Sessão pausada para a troca de conta.')).toBeNull();
-        await prompt(A, 'vou ter q mudar de conta faz handoff e para tudo ai');
+        await prompt(A, 'vamos trocar de conta, faz o handoff e para tudo');
         expect(await stop(A, 'tudo parado')).toBeNull();
         await prompt(A, 'the wing looks bad');
         await prompt(A, 'para');
         expect(await stop(A, 'Parei tudo.')).toBeNull();
-        await prompt(A, 'para oq vc ta fazendo');
+        await prompt(A, 'para o que voce esta fazendo');
         expect(await stop(A, 'ok')).toBeNull();
         await prompt(A, 'para de criar pasta');
         expect(await stop(A, 'ok')).toContain('port the parser');
