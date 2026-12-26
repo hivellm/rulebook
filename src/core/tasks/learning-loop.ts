@@ -15,7 +15,7 @@ export type LearningSignal = 'asked' | 'correction' | 'accepted';
 export const PROMPTS_WITHOUT_RECORD = 8;
 
 const STATE =
-    '(ficou|ficaram|ta|tao|esta|estao|ficando|continua)( (muito|bem|bastante|ainda|meio|tao|super|uma?|um pouco))*';
+    '(ficou|ficaram|ta|tao|esta|estao|ficando|continua)( (mui\\w*|bem|bastante|ainda|meio|tao|super|uma?|um pouco))*';
 const NOT = '(n|nao|nem)';
 
 const ASKED =
@@ -31,6 +31,10 @@ const CORRECTION = new RegExp(
             `${NOT} (e|era) (pra|para)`,
             `${NOT} (to )?(gostei|gostando|curti)`,
             `${NOT} (ficou|ta|tao|esta) (\\w+ )?(bom|boa|legal|certo|natural)`,
+            `${NOT} \\w+ (certo|direito)`,
+            'errinhos?|defeitos?|caroco\\w*',
+            'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
+            'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',
             '(uma?|q|que) (\\w+ )?(merda|lixo|bosta|porcaria)',
             `${STATE} (merda|lixo|bosta|ruim|ruins|horrivel|horriveis|fei[oa]s?|estranh[oa]s?|invertid[oa]s?|deformad[oa]s?|tort[oa]s?|quebrad[oa]s?|dur[oa]s?|flutuando|igual)`,
             `(vc|voce) ${NOT} (fez|seguiu)`,
@@ -44,7 +48,7 @@ const STILL = /\bainda (n|nao|ta|tao|esta)\b|\bstill (not|broken|wrong|doesn't|d
 const ACCEPTED = new RegExp(
     '\\b(' +
         [
-            `${STATE} (bom|boa|otim[oa]|excelente|perfeit[oa]|show|foda|lind[oa]|bacana|legal|top|animal|do caralho)`,
+            `${STATE} (bom|boa|otim[oa]|excelente|perfeit[oa]|incrivel|incriveis|maravilhos[oa]|show|foda|lind[oa]|bonit[oa]|bacana|legal|top|animal|do caralho)`,
             'perfeit[oa]|parabens|aprovad[oa]|aprovei|aprovando|gostei|adorei|amei|curti|mandou bem',
             'looks (good|great|perfect)|perfect|approved|well done|great job|love it',
         ].join('|') +
