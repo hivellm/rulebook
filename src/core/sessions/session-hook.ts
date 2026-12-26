@@ -10,6 +10,7 @@ import {
     startedByProgram,
     writeTodo,
     currentText,
+    isTimeToLook,
     isUnfinished,
     learningDue,
     journalEnabled,
@@ -138,6 +139,15 @@ export async function sessionHook(
         return pending.length > 0 || work ? dueLine(owed(view, pending), learning) : null;
     };
 
+    /** Now and then, also between two prompts: a long turn is when it piles up. */
+    const uncommitted = async (view: SessionView | null): Promise<string | null> => {
+        if (!view || view.program || ctx.config?.sessions?.uncommitted === false) return null;
+        if (!isTimeToLook(view)) return null;
+        await appendEvents(root, id, [{ e: 'commits' }]);
+        // Loaded only where it is used: it starts git.
+        return (await import('./uncommitted.js')).uncommittedLine(root);
+    };
+
     await adoptPrefixJournal(root, id);
 
     switch (input.hook_event_name) {
@@ -178,7 +188,9 @@ export async function sessionHook(
                 const text = view?.nudgeDue ? due(view) : null;
                 if (text) await appendEvents(root, id, [{ e: 'nudge' }]);
                 const back = view && ids.length > 0 ? (await agentWork(view, ids)).returned : [];
-                const parts = [outside, returnedLine(back), text].filter(Boolean);
+                const parts = [outside, returnedLine(back), text, await uncommitted(view)].filter(
+                    Boolean
+                );
                 return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
             }
             const taken = await takeOverLine(root, id);
@@ -207,6 +219,7 @@ export async function sessionHook(
                 technique?.text,
                 learn,
                 view && due(view, request.key),
+                await uncommitted(view),
             ].filter(Boolean);
             return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
         }

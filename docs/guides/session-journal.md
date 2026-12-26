@@ -75,6 +75,12 @@ are at work, the main session cannot end its turn with
 
 `sessions.keepGoing: false` in rulebook.json turns this off.
 
+### Work that is in no commit
+
+Every 45 minutes at most, the session is told when ten or more files were changed over
+an hour ago and are in no commit: it commits what is tested, before the next step.
+`sessions.uncommitted: false` turns it off.
+
 ### What stays valid
 
 `summary` says where the work stands and is replaced by the next one. `keep` is

@@ -14,7 +14,7 @@ const ENOUGH = 10;
 /** The output of git, or null when it fails: no repository, no git, too slow. */
 export type RunGit = (cwd: string, args: string[]) => Promise<string | null>;
 
-const runGit: RunGit = (cwd, args) =>
+export const runGit: RunGit = (cwd, args) =>
     new Promise((resolve) => {
         execFile('git', args, { cwd, timeout: 3000, windowsHide: true }, (error, stdout) =>
             resolve(error ? null : stdout.trim())

@@ -264,6 +264,7 @@ export interface RulebookConfig {
     // .rulebook/sessions/ (local, git-ignored) so work survives a crash or a new session.
     sessions?: {
         journal?: boolean; // default true; false + `rulebook update` removes the hooks
+        uncommitted?: boolean; // default true: files changed over an hour ago and in no commit are named now and then
         keepGoing?: boolean; // default true: a turn is held once per open request that waits for nobody
     };
     // Learning (v8, docs/guides/techniques.md): the project's own places for what it learns.

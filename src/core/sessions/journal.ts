@@ -62,6 +62,8 @@ export type JournalEvent =
     | { e: 'operator' }
     /** The requests put here from another window were shown. */
     | { e: 'seen' }
+    /** Git was asked for work that is in no commit. */
+    | { e: 'commits' }
     | { e: 'program' }
     /** The line a panel shows for a request (`r3`) or an agent (its name), in the operator's language. */
     | { e: 'show'; id: string; text: string }
@@ -157,6 +159,8 @@ export interface SessionView {
     agentLines: Record<string, string>;
     notes: Array<{ at: string; text: string }>;
     kept: KeptFact[];
+    /** When git was last asked for work that is in no commit. */
+    commitsAt?: string;
     /** When it last got the operator's file. */
     operatorAt: string;
     /** Techniques briefed since the last start or compaction. */
@@ -428,6 +432,9 @@ export function foldSession(id: string, events: readonly StoredEvent[]): Session
             case 'seen':
                 for (const r of view.requests) r.unseen = undefined;
                 break;
+            case 'commits':
+                view.commitsAt = event.t;
+                break;
             case 'operator':
                 view.operatorAt = event.t;
                 break;
@@ -582,6 +589,12 @@ export const waitsForSession = (r: { waiting?: string }): boolean =>
 
 export const waitingRequests = (view: SessionView): SessionRequest[] =>
     view.requests.filter((r) => r.open && r.waiting && !waitsForSession(r));
+
+/** Git is asked this often for work in no commit: half a second in a large repository. */
+const LOOK_EVERY_MS = 45 * 60_000;
+
+export const isTimeToLook = (view: Pick<SessionView, 'commitsAt' | 'startedAt'>): boolean =>
+    Date.now() - Date.parse(view.commitsAt ?? view.startedAt) >= LOOK_EVERY_MS;
 
 export const keptFacts = (view: SessionView): KeptFact[] => view.kept.filter((k) => k.open);
 
