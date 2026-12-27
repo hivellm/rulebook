@@ -4,7 +4,15 @@
 // about it and no agent on it; a question box open for five minutes (the journal hears of a
 // box only once it is answered, so this reads the transcript); with --path, also each commit that touches it. Run a build first.
 import { execFileSync } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import {
+    closeSync,
+    existsSync,
+    fstatSync,
+    openSync,
+    readdirSync,
+    readSync,
+    statSync,
+} from 'node:fs';
 import path from 'node:path';
 import { agentWork, openRequests, readSession } from '../dist/core/sessions/journal.js';
 
@@ -70,7 +78,7 @@ function openBox(transcript) {
 }
 
 function boxes(id, view) {
-    const box = view.transcript ? openBox(view.transcript) : null;
+    const box = view.transcript && existsSync(view.transcript) ? openBox(view.transcript) : null;
     const age = box ? Date.now() - Date.parse(box.at) : 0;
     if (age < BOX_MS || seen.has(box.id)) return;
     seen.set(box.id, true);
