@@ -1,3 +1,4 @@
+import { availableParallelism } from 'os';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -10,13 +11,8 @@ export default defineConfig({
     testTimeout: 30000, // 30 seconds timeout for each test
     hookTimeout: 30000, // 30 seconds timeout for hooks
     pool: 'forks', // Use forks instead of threads (more reliable on Windows)
-    poolOptions: {
-      forks: {
-        singleFork: false, // Use multiple forks for speed
-        maxForks: 4, // Limit concurrent forks to prevent hangs
-        minForks: 1,
-      },
-    },
+    // Leave the machine room: tests that measure time fail when every core is taken.
+    maxWorkers: Math.min(8, Math.max(1, availableParallelism() - 1)),
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov'],

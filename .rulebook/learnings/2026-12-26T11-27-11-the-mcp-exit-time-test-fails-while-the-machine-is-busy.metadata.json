@@ -9,5 +9,6 @@
   "lastSeenAt": "2026-12-26T11:27:11.581Z",
   "technique": "tests",
   "check": "On that failure alone: read the CPU load and run the file by itself three times before looking for a cause",
-  "proven": true
+  "proven": true,
+  "retired": "Fixed: the test allows 1 s and the suite leaves cores free"
 }

@@ -12,9 +12,10 @@ import path from 'path';
  * Requires `npm run build` first; skipped when dist/ is absent.
  */
 const SERVER = path.join(process.cwd(), 'dist', 'mcp', 'rulebook-server.js');
-const EXIT_AFTER_STDIN_CLOSE_MS = 100;
-// One slow sample on a loaded machine (120-230 ms seen) is noise; a server that
-// lingers is slow in every attempt.
+// Under 100 ms on a quiet machine, 120-740 ms seen on a busy one. The fault this
+// guards against is a server that waits for the timer (60 s) or never exits.
+const EXIT_AFTER_STDIN_CLOSE_MS = 1000;
+// One slow sample is noise; a server that lingers is slow in every attempt.
 const ATTEMPTS = 5;
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'rulebook-mcp-lifecycle-'));
