@@ -394,6 +394,18 @@ describe('claude-mcp', () => {
             expect(content).toContain('You are a team lead.');
         });
 
+        it('keeps the limit a project put on the context of an agent', async () => {
+            const target = path.join(testDir, 'project', '.claude', 'agents', 'tester.md');
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.writeFile(target, '---\nname: tester\nautoCompactWindow: 150000\n---\nOld.\n');
+            const template = '---\nname: tester\nmodel: opus\n---\nNew.\n';
+            await fs.writeFile(path.join(agentsSourceDir, 'tester.md'), template);
+            await installAgentDefinitions(path.join(testDir, 'project'), templatesDir);
+            expect(await fs.readFile(target, 'utf8')).toBe(
+                '---\nname: tester\nmodel: opus\nautoCompactWindow: 150000\n---\nNew.\n'
+            );
+        });
+
         it('should create .claude/agents/ directory even when no templates exist', async () => {
             const projectDir = path.join(testDir, 'project');
             await fs.mkdir(projectDir, { recursive: true });

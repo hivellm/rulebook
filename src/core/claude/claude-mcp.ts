@@ -309,8 +309,11 @@ export async function installAgentDefinitions(
         const sourcePath = join(agentsSourceDir, entry);
         const targetPath = join(agentsTargetDir, entry);
 
-        const content = await readFile(sourcePath);
-        await writeFile(targetPath, substituteAgentPlaceholders(content, placeholders));
+        const content = substituteAgentPlaceholders(await readFile(sourcePath), placeholders);
+        // The project's own limit on an agent's context survives the update.
+        const own = (await fileExists(targetPath)) ? await readFile(targetPath) : '';
+        const limit = own.match(/^autoCompactWindow:.*$/m)?.[0].trim();
+        await writeFile(targetPath, limit ? content.replace(/\n---/, `\n${limit}\n---`) : content);
         installed.push(entry);
     }
 
