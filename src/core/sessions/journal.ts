@@ -851,7 +851,7 @@ export interface Returned {
  * last words tell ("The build is running. I'll go on when it ends."). A report is longer.
  */
 const OWN_JOB =
-    /\b(in the background|(is|are) (still |now |both )?(running|building|rendering|waiting)|still running|(go on|continue|carry on) when|wait(s|ing)? (in|for|behind)|(next|first) in line|as soon as|once the|when (it|they|either|the \w+)( \w+)? (ends?|finish(es)?|reports?)|em segundo plano|rodando)\b/i;
+    /\b(in the background|(is|are) (still |now |both )?(running|building|rendering|waiting)|still running|(go on|continue|carry on) when|wait(s|ing)? (in|for|behind)|(next|first|second|third|\w+th) in line|I'll|I will|I (go|carry) on|now the \w+(?=\W*$)|vou \w+r|as soon as|once the|when (it|they|either|the \w+)( \w+)? (ends?|finish(es)?|reports?|arrives?|comes?)|em segundo plano|rodando)\b/i;
 const PAUSE_CHARS = 400;
 const LONGEST_JOB_MS = 60 * 60_000;
 

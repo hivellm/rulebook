@@ -1023,7 +1023,14 @@ describe('the way the operator works', () => {
             await fire('SubagentStop', A, { agent_id: 'ag1', last_assistant_message });
             return stop(A, 'ok', [{ id: 'sh1' }]);
         };
-        expect(await say("The bake is running. I'll go on when it ends.")).toBeNull();
+        for (const words of [
+            "The bake is running. I'll go on when it ends.",
+            'The strip is fourth in line. All else is ready.',
+            'Eight of ten places match, the back is too dark. Now the pictures.',
+            'When the sheets arrive I look at them and report.',
+        ]) {
+            expect(await say(words), words).toBeNull();
+        }
         expect(await say('The saddle is painted: leather, iron, red cloth.')).toMatch(/Came back/);
     });
 
