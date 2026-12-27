@@ -53,6 +53,26 @@ const METADATA_FILE = '.metadata.json';
  */
 const PHASE_PREFIX_REGEX = /^phase\d+[a-z]?_/;
 
+/**
+ * Windows refuses to rename a folder while a virus scanner or an indexer still reads a file
+ * just written in it. That lasts a moment, so it is tried again.
+ */
+export async function moveFolder(
+    from: string,
+    to: string,
+    rename: (from: string, to: string) => void = renameSync
+): Promise<void> {
+    for (let wait = 20; ; wait *= 2) {
+        try {
+            return rename(from, to);
+        } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code ?? '';
+            if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || wait > 640) throw err;
+            await new Promise((resolve) => setTimeout(resolve, wait));
+        }
+    }
+}
+
 /** True when raw `rulebook.json` content turns team mode on (`tasks.team.enabled === true`). */
 export function teamEnabledIn(raw: string): boolean {
     try {
@@ -828,7 +848,7 @@ export class TaskManager implements TaskBackend {
                 throw new Error(`Task ${taskId} not created: ${check.errors.join('; ')}`);
             }
             if (author) mkdirSync(dirname(taskPath), { recursive: true });
-            renameSync(tempPath, taskPath);
+            await moveFolder(tempPath, taskPath);
         } catch (err) {
             rmSync(tempPath, { recursive: true, force: true });
             throw err;
@@ -1170,8 +1190,7 @@ export class TaskManager implements TaskBackend {
         }
 
         // Move task to archive using cross-platform filesystem operations
-        const { renameSync } = await import('fs');
-        renameSync(taskPath, archiveTaskPath);
+        await moveFolder(taskPath, archiveTaskPath);
 
         // Refresh STATE.md
         await this.refreshState();

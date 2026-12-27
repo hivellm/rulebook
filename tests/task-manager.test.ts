@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
     TaskManager,
     createTaskManager,
     checkMandatoryTail as checkMandatoryTailHelper,
     renderMandatoryTail,
     MANDATORY_TAIL_ITEMS,
+    moveFolder,
 } from '../src/core/tasks/task-manager.js';
 import { promises as fs, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -1294,5 +1295,24 @@ Then something occurs
                 'not found'
             );
         });
+    });
+});
+
+describe('moveFolder', () => {
+    const refused = (code: string) => Object.assign(new Error(code), { code });
+
+    it('tries again while Windows holds a file of the folder, and gives up on other errors', async () => {
+        const rename = vi.fn();
+        rename.mockImplementationOnce(() => {
+            throw refused('EPERM');
+        });
+        await moveFolder('a', 'b', rename);
+        expect(rename).toHaveBeenCalledTimes(2);
+
+        rename.mockImplementation(() => {
+            throw refused('ENOENT');
+        });
+        await expect(moveFolder('a', 'b', rename)).rejects.toThrow('ENOENT');
+        expect(rename).toHaveBeenCalledTimes(3);
     });
 });
