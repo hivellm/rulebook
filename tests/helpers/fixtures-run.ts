@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmdirSync } from 'fs';
+import { mkdirSync, rmdirSync } from 'fs';
 import { join } from 'path';
 
 /**
@@ -17,9 +17,19 @@ export function fixtureDir(suite: string): string {
     return dir;
 }
 
-/** Drop the shared fixtures root, only when no other suite still uses it. */
+/** What rmdir answers while another suite uses the folder, or has already dropped it. */
+const STILL_IN_USE = new Set(['ENOTEMPTY', 'EEXIST', 'ENOENT', 'EBUSY', 'EPERM']);
+
+/**
+ * Drop the shared fixtures root, only when no other suite still uses it. Suites
+ * run in parallel, so looking first and removing after lets another one write in
+ * between: remove, and let the file system refuse.
+ */
 export function removeFixturesRootIfEmpty(): void {
-    if (existsSync(FIXTURES_ROOT) && readdirSync(FIXTURES_ROOT).length === 0) {
+    try {
         rmdirSync(FIXTURES_ROOT);
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (!STILL_IN_USE.has(code)) throw error;
     }
 }
