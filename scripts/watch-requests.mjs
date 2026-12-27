@@ -1,9 +1,10 @@
 // What the operator asked of the live sessions of a project and nobody answered yet.
 // Usage: node scripts/watch-requests.mjs <project> [--minutes 29] [--late 10] [--path editor] [session …]
 // One line per event: a request read, answered, or older than --late minutes with nothing said
-// about it and no agent on it; with --path, also each commit that touches it. Run a build first.
+// about it and no agent on it; a question box open for five minutes (the journal hears of a
+// box only once it is answered, so this reads the transcript); with --path, also each commit that touches it. Run a build first.
 import { execFileSync } from 'node:child_process';
-import { readdirSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { agentWork, openRequests, readSession } from '../dist/core/sessions/journal.js';
 
@@ -36,9 +37,51 @@ const say = (key, line) => {
 };
 const cut = (text) => text.replace(/\s+/g, ' ').slice(0, 140);
 
+const TAIL_BYTES = 2_000_000;
+const BOX_MS = 5 * 60_000;
+
+/** The question box nobody answered yet: a call without its result, at the end of the transcript. */
+function openBox(transcript) {
+    const file = openSync(transcript, 'r');
+    try {
+        const size = fstatSync(file).size;
+        const buffer = Buffer.alloc(Math.min(size, TAIL_BYTES));
+        readSync(file, buffer, 0, buffer.length, size - buffer.length);
+        let box = null;
+        for (const line of buffer.toString('utf8').split('\n')) {
+            if (!line.includes('AskUserQuestion') && !(box && line.includes(box.id))) continue;
+            let entry;
+            try {
+                entry = JSON.parse(line);
+            } catch {
+                continue; // the first line is cut
+            }
+            const content = entry.message?.content;
+            for (const part of Array.isArray(content) ? content : []) {
+                if (part.type === 'tool_use' && part.name === 'AskUserQuestion')
+                    box = { id: part.id, at: entry.timestamp, questions: part.input.questions };
+                if (part.type === 'tool_result' && part.tool_use_id === box?.id) box = null;
+            }
+        }
+        return box;
+    } finally {
+        closeSync(file);
+    }
+}
+
+function boxes(id, view) {
+    const box = view.transcript ? openBox(view.transcript) : null;
+    const age = box ? Date.now() - Date.parse(box.at) : 0;
+    if (age < BOX_MS || seen.has(box.id)) return;
+    seen.set(box.id, true);
+    const asked = box.questions.map((q) => cut(q.question)).join(' | ');
+    console.log(`BOX ${id.slice(0, 4)} open for ${Math.round(age / 60_000)} min: ${asked}`);
+}
+
 async function look(id) {
     const view = await readSession(root, id);
     if (!view || view.program || view.ended) return;
+    boxes(id, view);
     const name = id.slice(0, 4);
     const { alone } = await agentWork(view);
     const running = view.agents.some((a) => a.status === 'running');
