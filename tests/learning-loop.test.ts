@@ -67,6 +67,8 @@ describe('learningSignal', () => {
         ['melhorou um pouco mas nao resolveu', 'correction'],
         ['essa planilha ta foda de entender', null],
         ['essa capa ta foda', 'accepted'],
+        ['desse jeito ta foda, a pagina recarrega toda hora', 'correction'],
+        ['ja gastou mais uma conta hoje', 'correction'],
         ['ficou muito bom, faz os outros', 'accepted'],
         ['essa capa ficou incrivel', 'accepted'],
         ['gostei das referencias', 'accepted'],

@@ -76,6 +76,10 @@ are at work, the main session cannot end its turn with
 
 `sessions.keepGoing: false` in rulebook.json turns this off.
 
+An agent that lives long reads its whole conversation again on every step. When one comes
+back with more than 150k tokens of it, the main session is told to give the next step to a
+new agent with a short brief.
+
 ### Questions come up in the question box
 
 A question at the end of a long message is easy to overlook, and the session waits for

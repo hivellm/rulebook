@@ -54,6 +54,7 @@ vi.mock('fs', async (importOriginal) => {
                 if (text === undefined) throw missing(String(p));
                 return { buffer, bytesRead: buffer.write(text) };
             },
+            stat: async () => ({ size: files.get(key(p)!)?.length ?? 0 }),
             sync: async () => undefined,
             close: async () => undefined,
         }),
@@ -1032,6 +1033,20 @@ describe('the way the operator works', () => {
             expect(await say(words), words).toBeNull();
         }
         expect(await say('The saddle is painted: leather, iron, red cloth.')).toMatch(/Came back/);
+    });
+
+    it('says when an agent is so full that a new one is cheaper', async () => {
+        const transcript_path = `${ROOT}/t/a.jsonl`;
+        const usage = (n: number) =>
+            `{"message":{"usage":{"input_tokens":2,"cache_creation_input_tokens":4000,"cache_read_input_tokens":${n}}}}\n`;
+        const back = '<task-notification><task-id>ag1</task-id></task-notification>';
+        await fire('SessionStart', A, { source: 'startup', transcript_path });
+        await fire('SubagentStart', A, { agent_id: 'ag1', agent_type: 'producer' });
+        const file = `${ROOT}/t/a/subagents/agent-ag1.jsonl`;
+        files.set(file, usage(300_000) + usage(60_000));
+        expect(await prompt(A, back)).toBeNull();
+        files.set(file, usage(60_000) + usage(300_000));
+        expect(await prompt(A, back)).toMatch(/producer \(304k tokens\).*new agent/);
     });
 
     it('takes the main session for the one who has a request, while its command runs', async () => {

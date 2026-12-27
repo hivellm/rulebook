@@ -1,6 +1,7 @@
 import { classifiablePrompt } from '../typesafe/prompt-hook.js';
 import {
     adoptPrefixJournal,
+    agentContext,
     agentLabel,
     agentWork,
     appendEvents,
@@ -197,9 +198,13 @@ export async function sessionHook(
                 const text = view?.nudgeDue ? due(view) : null;
                 if (text) await appendEvents(root, id, [{ e: 'nudge' }]);
                 const back = view && ids.length > 0 ? (await agentWork(view, ids)).returned : [];
-                const parts = [outside, returnedLine(back), text, await uncommitted(view)].filter(
-                    Boolean
-                );
+                const parts = [
+                    outside,
+                    returnedLine(back),
+                    view && (await fullLine(view, ids)),
+                    text,
+                    await uncommitted(view),
+                ].filter(Boolean);
                 return parts.length > 0 ? context('UserPromptSubmit', parts.join('\n')) : null;
             }
             const taken = await takeOverLine(root, id);
@@ -427,6 +432,23 @@ function returnedLine(returned: readonly Returned[]): string {
         `Came back: ${list.join('; ')}. Check it before you tell the operator: hold the result against these words, wish by wish, ` +
         'and look at it yourself (picture, program, file, test), not only at the report. Something is missing: send the agent back with it. ' +
         'All there: done:["r3: outcome, what you looked at"]. Not finished: add:["r3: what is still to do, agent <name>"].'
+    );
+}
+
+/** From here on each step of an agent costs more than a new one that gets a short brief. */
+const FULL_CONTEXT = 150_000;
+
+async function fullLine(view: SessionView, ids: readonly string[]): Promise<string> {
+    const full: string[] = [];
+    for (const agent of view.agents.filter((a) => ids.includes(a.id))) {
+        const tokens = await agentContext(view, agent.id);
+        if (tokens < FULL_CONTEXT) continue;
+        full.push(`${await agentLabel(view, agent)} (${Math.round(tokens / 1000)}k tokens)`);
+    }
+    if (full.length === 0) return '';
+    return (
+        `Read again on every step: ${full.join('; ')}. Its next step goes to a new agent with a short brief ` +
+        '(files, decisions, what is left), not to this one. An interim notice needs no answer.'
     );
 }
 

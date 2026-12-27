@@ -49,7 +49,7 @@ const CORRECTION = new RegExp(
             `(vc|voce|tu) (ja |se )?esqueceu|${NOT} faz (o menor|nenhum) sentido|solucao (\\w+ )?(porca|ruim|burra)|gambiarra`,
             // "saiu com uns erros", "a lentidao ainda continua", "gastou todos os creditos" // codespell:ignore erros
             '(vari[oa]s|muit[oa]s|uns|umas) (problemas?|erros?|bugs?|falhas?)|ainda continua', // codespell:ignore erros
-            '(explodiu|estourou|gastou|queimou) (\\w+ ){0,3}(tokens?|limites?|creditos?)',
+            '(explodiu|estourou|gastou|queimou) (\\w+ ){0,3}(tokens?|limites?|creditos?|contas?)|(assim|desse jeito) (ta|fica|e) (foda|dificil|complicado)',
             '(vc|voce|tu) e (bem |muito )?(ruim|pessimo|burro)|totalmente (escur|pret|branc)[oa]s?|passando (por )?dentro d\\w+', // codespell:ignore branc
             'sem (nenhum |nenhuma )?(relevo|textura|detalhes?|volume|vida|graca|definicao)',
             'mui\\w* (mole|lis[oa]|dur[oa]|escur[oa]|clar[oa]|grande|pequen[oa]|fin[oa]|gross[oa]|parecid[oa]|artificial|sec[oa])s?',

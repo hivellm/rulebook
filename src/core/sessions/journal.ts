@@ -805,16 +805,41 @@ interface AgentCard {
     description?: string;
 }
 
+/** What Claude Code keeps of an agent, beside the transcript of its session. */
+const agentFile = (transcript: string, id: string, ending: string): string =>
+    path.join(transcript.replace(/\.jsonl$/, ''), 'subagents', `agent-${id}${ending}`);
+
+const TAIL_BYTES = 200_000;
+
+/** Tokens an agent reads again on each step, from its last answer; 0 when not known. */
+export async function agentContext(
+    view: Pick<SessionView, 'transcript'>,
+    agentId: string
+): Promise<number> {
+    if (!view.transcript) return 0;
+    let file;
+    try {
+        file = await fs.open(agentFile(view.transcript, agentId, '.jsonl'), 'r');
+        const { size } = await file.stat();
+        const length = Math.min(size, TAIL_BYTES);
+        const { buffer } = await file.read(Buffer.alloc(length), 0, length, size - length);
+        const last = buffer.toString('utf8').split('"usage":{').pop() ?? '';
+        const count = (key: string): number =>
+            Number(last.match(new RegExp(`"${key}":(\\d+)`))?.[1] ?? 0);
+        return count('cache_read_input_tokens') + count('cache_creation_input_tokens');
+    } catch {
+        return 0;
+    } finally {
+        await file?.close();
+    }
+}
+
 async function agentCard(
     view: Pick<SessionView, 'transcript'>,
     agent: Pick<SessionAgent, 'id'>
 ): Promise<AgentCard> {
     if (!view.transcript) return {};
-    const meta = path.join(
-        view.transcript.replace(/\.jsonl$/, ''),
-        'subagents',
-        `agent-${agent.id}.meta.json`
-    );
+    const meta = agentFile(view.transcript, agent.id, '.meta.json');
     try {
         const card = JSON.parse(await fs.readFile(meta, 'utf-8')) as Record<string, unknown>;
         const text = (v: unknown): string | undefined =>
