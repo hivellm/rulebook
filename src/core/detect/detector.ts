@@ -42,6 +42,16 @@ async function findFiles(pattern: string, cwd: string): Promise<string[]> {
     }
 }
 
+/** C++ sources that make a project C++ when no CMakeLists.txt or Makefile is at its root. */
+const MIN_CPP_SOURCES = 10;
+
+/** Third-party code copied into the repository. */
+function isVendored(file: string, cwd: string): boolean {
+    return /(^|[\\/])(third[-_]?party|vendor|external|extern|deps|node_modules)[\\/]/i.test(
+        path.relative(cwd, file)
+    );
+}
+
 export async function detectProject(cwd: string = process.cwd()): Promise<DetectionResult> {
     const languages = await detectLanguages(cwd);
     const libraries = await detectLibraries(cwd);
@@ -213,8 +223,14 @@ async function detectLanguages(cwd: string): Promise<LanguageDetection[]> {
     // Detect C/C++
     const cmakeLists = path.join(cwd, 'CMakeLists.txt');
     const makeFile = path.join(cwd, 'Makefile');
-    if ((await fileExists(cmakeLists)) || (await fileExists(makeFile))) {
-        const cppFiles = await findFiles('**/*.{cpp,hpp,cc,h,c}', cwd);
+    const cppFiles = await findFiles('**/*.{cpp,hpp,cc,cxx,h,c}', cwd);
+    // Built by something else (Zig, a script, a subfolder's CMake): the sources say it.
+    const cppSources = cppFiles.filter((f) => /\.(cpp|cc|cxx)$/.test(f) && !isVendored(f, cwd));
+    if (
+        (await fileExists(cmakeLists)) ||
+        (await fileExists(makeFile)) ||
+        cppSources.length >= MIN_CPP_SOURCES
+    ) {
         detections.push({
             language: 'cpp',
             confidence: cppFiles.length > 0 ? 1.0 : 0.8,

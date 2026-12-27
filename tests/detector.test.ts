@@ -513,6 +513,38 @@ describe('detector', () => {
                 }
             });
 
+            it('should detect C++ that something other than CMake or Make builds', async () => {
+                await fs.writeFile(path.join(testDir, 'build.zig'), 'const std = @import("std");');
+                await fs.mkdir(path.join(testDir, 'src'), { recursive: true });
+                for (let i = 0; i < 10; i++) {
+                    await fs.writeFile(path.join(testDir, 'src', `part${i}.cpp`), 'int x;');
+                }
+
+                const result = await detectProject(testDir);
+
+                expect(result.languages.map((l) => l.language)).toEqual(
+                    expect.arrayContaining(['cpp', 'zig'])
+                );
+            });
+
+            it('should not call a project C++ for a few sources or for third-party ones', async () => {
+                await fs.mkdir(path.join(testDir, 'src'), { recursive: true });
+                await fs.mkdir(path.join(testDir, 'thirdparty', 'lib'), { recursive: true });
+                for (let i = 0; i < 9; i++) {
+                    await fs.writeFile(path.join(testDir, 'src', `part${i}.cpp`), 'int x;');
+                }
+                for (let i = 0; i < 20; i++) {
+                    await fs.writeFile(
+                        path.join(testDir, 'thirdparty', 'lib', `lib${i}.cpp`),
+                        'int x;'
+                    );
+                }
+
+                const result = await detectProject(testDir);
+
+                expect(result.languages.map((l) => l.language)).not.toContain('cpp');
+            });
+
             it('should detect Erlang with rebar.config but no .erl files', async () => {
                 await fs.writeFile(path.join(testDir, 'rebar.config'), '{deps, []}.');
                 // No .erl files
