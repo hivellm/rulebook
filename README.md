@@ -11,18 +11,24 @@
 
 > Tool-agnostic AI development framework. One `init` generates **`AGENTS.md`** — the universal standard every AI coding agent reads — plus Claude Code integration, quality gates, spec-driven task management, and an MCP server. Auto-detects 28 languages.
 
-**v7 — built to assist frontier models, never to anchor them.** ~3.4k tokens of
-session overhead (was ~15k in v6, −77%), 6 consolidated MCP tools, one
-path-only guard hook, zero permission prompts for routine work, and (v7.5) a
-main session that does small work itself and delegates the rest to model-routed
-subagents, with the TypeSafe (Jev) entry gate on demand (its per-prompt hook is
-opt-in). v7.6 adds an opt-in [team mode](#team-mode-several-developers-one-task-store-v76)
-that keeps each developer's tasks apart in a shared repo.
-Measured, budgeted in CI, and documented in
-[`docs/analysis/v7-performance/`](docs/analysis/v7-performance/README.md).
-Upgrading from v6? See the
-[migration guide](docs/guides/migration-v6-to-v7.md) — `update --dry-run`
-shows the plan first.
+**v8: nothing you ask gets lost, and what you teach comes back.** A
+[session journal](#session-journal-v8) keeps every request until it is closed,
+also across windows, accounts and crashes. Corrections become lessons that are
+read [before the same kind of work](#techniques-work-that-comes-back-gets-better-v8),
+questions for you come up in the question box, and a
+[side panel](#side-panel-v8) shows what each agent is doing.
+
+Built to assist frontier models, never to anchor them: ~1.6k tokens of
+always-on context in Claude Code plus 6 consolidated MCP tools, no permission
+prompts for routine work, and a main session that does small work itself and
+delegates the rest to model-routed subagents. The context size is
+[measured](docs/analysis/v7-performance/README.md) and budgeted in CI.
+
+**Upgrading?** From v7: run `rulebook update`. It installs the journal hooks,
+which need `@hivehub/rulebook` 8 in the project or globally;
+[how to turn them off](#session-journal-v8). From v6: see the
+[migration guide](docs/guides/migration-v6-to-v7.md). `update --dry-run` shows
+the plan first.
 
 ---
 
@@ -60,8 +66,9 @@ AI coding agents produce inconsistent, error-prone code without clear guidelines
 | **Universal rules** | `AGENTS.md` + `CLAUDE.md` generated from one source — read natively by any AGENTS.md-aware agent |
 | **Quality gates** | Pre-commit (lint, type-check, format) + pre-push (build, tests) hooks — language-aware, cross-platform |
 | **Spec-driven tasks** | OpenSpec-compatible tasks with a docs + tests tail — check it or archive with a one-line waiver |
-| **6 MCP tools** | `rulebook_task` / `_memory` / `_session` / `_skill` / `_rules` / `_gate` (+ `_workspace` in workspace mode) — action-parameterized, ~5.5 KB of schemas total |
-| **Lean by design** | One path-only guard hook, full-autonomy permissions, no content regexes, no ceremony for small fixes |
+| **6 MCP tools** | `rulebook_task` / `_memory` / `_session` / `_skill` / `_rules` / `_gate` (+ `_workspace` in workspace mode) — action-parameterized, ~7.4 KB of schemas total |
+| **Nothing gets lost** | Local session journal: open requests, decisions and lessons survive a crash, `/clear` or a change of account |
+| **Lean by design** | One path-only guard on edits, full-autonomy permissions, no content regexes, no ceremony for small fixes |
 | **28 languages** | Auto-detected with confidence scores; language-specific templates and CI/CD workflows |
 
 ---
@@ -97,17 +104,15 @@ Codex loads with `codex debug prompt-input "x"`.
 
 ### Modular rules
 
-Rulebook generates a thin `@import` chain instead of one massive file:
+Rulebook generates small files instead of one massive one:
 
 ```
-CLAUDE.md (thin, ~100 lines)
-  @imports AGENTS.md          — team-shared rules
-  @imports AGENTS.override.md — your project overrides (survives updates)
-  @imports .rulebook/STATE.md — live task/health status
-  @imports .rulebook/PLANS.md — session scratchpad
+CLAUDE.md                     — Claude Code entry point, under 200 lines
+  @imports AGENTS.override.md — your project overrides (survive updates)
+AGENTS.md                     — the same rules for every other agent
+.claude/rules/                — language rules, loaded only for matching files
+.rulebook/specs/              — longer references, read on demand
 ```
-
-`AGENTS.md` is the portable, tool-agnostic output. Path-scoped rules in `.claude/rules/` load only when the agent touches matching files (e.g. TypeScript rules for `.ts` files). A small set of always-on rules enforce core behaviors: diagnostic-first, fail-twice-escalate, no-deferred, no-shortcuts, sequential-editing.
 
 ### Task management
 
@@ -230,18 +235,56 @@ See the [changelog fragments guide](docs/guides/changelog-fragments.md).
 
 Small Claude Code hooks record every prompt, subagent and turn in
 `.rulebook/sessions/` (local, git-ignored, flushed to disk at each event).
-Requests that overlap stay open, and the agent is reminded of them until each one
-is closed. A new session is told what other sessions left unfinished; say
-"continue" and it takes the work over, also after a crash, a power cut or a
-change of account. The hooks do not run on tool calls, and only hold the end of a turn, once, when something learned is not written down or a request is open that waits for nobody. Rules of yours that hold in every project go in one file: [How you work](docs/guides/operator.md).
+
+- **Requests stay open until they are closed.** Several at once, or one sent
+  while another is running: the agent is reminded of each.
+- **Any session continues another.** A new one is told what others left
+  unfinished; say "continue" and it takes the work over, also after a crash, a
+  power cut or a change of account.
+- **Questions come up in the question box.** A question only in the text of an
+  answer is easy to miss, so the agent is asked to open the box
+  (`AskUserQuestion`), and your answer is recorded.
+- **The main session answers for its agents.** It is told which requests nobody
+  is on, gets your words again when an agent comes back, and hears when an
+  agent carries so much context (over 150k tokens) that a new one is cheaper.
+- **Work in no commit is named** once ten or more files have waited over an hour.
+
+The hooks can hold the end of a turn, once for each reason: something learned is
+not written down, a request is open and waits for nobody, or a question is not
+in the box. Of all tool calls they run only on the question box.
 
 ```bash
-rulebook session list        # sessions with their open requests
-rulebook session show <id>   # what was asked, done and left open
+rulebook session list          # sessions with their open requests
+rulebook session show <id>     # what was asked, done and left open
 ```
 
-Off with `"sessions": {"journal": false}`. Guide:
-[Session Journal](docs/guides/session-journal.md).
+Turn parts off under `sessions` in `.rulebook/rulebook.json`: `questionBox`,
+`keepGoing`, `uncommitted`, or all of it with `"journal": false` and
+`rulebook update`. Guide: [Session Journal](docs/guides/session-journal.md).
+
+### Side panel (v8)
+
+A Claude Code plugin that shows, next to the chat, the agents at work and what
+each is doing, what waits for you, what is still to do and what is done. It
+reads the session journal, so nothing is kept by hand.
+
+```
+/plugin install rulebook --marketplace hivellm/rulebook
+```
+
+Guide: [Side Panel](docs/guides/panel.md).
+
+### How you work, in every project (v8)
+
+Rules of yours that hold everywhere go in one file, `~/.claude/operator.md`,
+read at the start of every session.
+
+```bash
+rulebook operator                                  # show it
+rulebook operator add "Run only the tests that the change affects."
+```
+
+Guide: [How You Work](docs/guides/operator.md).
 
 ### Knowledge, decisions & learnings
 
@@ -272,7 +315,10 @@ Skills are user-owned, survive `rulebook update` and load on demand. Guide:
 
 ### Structural enforcement
 
-A single `PreToolUse` hook blocks forbidden patterns at the tool level — before edits reach disk: `deferred`/`skip`/`later`/`TODO` in tasks.md, stubs/placeholders/`HACK`/`FIXME` in source, and manual task-file creation in `.rulebook/tasks/`. Cross-platform (Node.js, no `jq` dependency), and short-circuits in pure bash so a normal edit costs ~one process spawn.
+One path-only `PreToolUse` guard keeps agents from writing a new task's
+`proposal.md` or `.metadata.json` by hand: tasks are created complete, with
+`rulebook task create` or the MCP tool. It reads no file content, so ordinary
+edits are never judged by their words.
 
 Tier 1 prohibition #7 — scheduling lives in the application, never in the OS —
 is enforced by `permissions.deny` rules in `.claude/settings.json` (since 7.5),
@@ -380,7 +426,7 @@ It installs the MCP server entry and the Rulebook-specific skills, then layers t
 
 | Applied | Detail |
 |---------|--------|
-| Hooks | Path-only `PreToolUse` task-scaffolding guard, spawned only for `.rulebook/tasks/**` (hook `if` rules); with TypeSafe on, the opt-in, fail-open Jev prompt hook on `UserPromptSubmit` and tool-call gate on `PreToolUse` — nothing on Stop/SessionStart, no content regexes |
+| Hooks | Path-only `PreToolUse` task-scaffolding guard, spawned only for `.rulebook/tasks/**` (hook `if` rules); with TypeSafe on, the opt-in, fail-open Jev prompt hook on `UserPromptSubmit` and tool-call gate on `PreToolUse`; the [session journal](#session-journal-v8) hooks (session start and end, prompt, subagent start and stop, end of turn, question box) — no content regexes |
 | Full-autonomy permissions | `defaultMode: acceptEdits` + broad allow list (Read/Agent/WebFetch/…, plus Bash/Edit/Write while `permissions.autoApprove` is `true`) — ~0 permission prompts for routine work |
 | Deny rules | OS-level scheduling (Tier 1 #7) as `permissions.deny` — `Bash`, `PowerShell` and `Edit` path rules |
 | `statusLine` | project dir + git branch + context meter (`ctx NN%`) |
@@ -503,11 +549,20 @@ rulebook changelog add --type <t> --message ".."   # One fragment in .rulebook/c
 rulebook changelog preview [--version <v>]         # Print the section a release would write
 rulebook changelog release <version> [--dry-run]   # Collect fragments into CHANGELOG.md, delete them
 
+# Session journal (v8)
+rulebook session list [--all]    # Recent sessions with their open requests
+rulebook session show <id>       # Requests, agents and checkpoints of one session
+rulebook session checkpoint <id> # Record progress (--help for the options)
+rulebook session resume <from> --session <id>      # Move the open work of one session into another
+rulebook operator [add "<rule>"] # How you work, for every project
+
 # Knowledge / decisions / learnings
 rulebook knowledge list
 rulebook decision list
 rulebook learn list
+rulebook learn add --title .. --content .. [--technique <t>] [--check ..]   # Write a lesson down
 rulebook learn brief [technique]                   # What to read before that kind of work
+rulebook learn promote <id> skill                  # A lesson into the technique's skill
 
 # Workspace
 rulebook workspace init
@@ -543,7 +598,8 @@ All config lives in `.rulebook/rulebook.json`:
     "templates": true,
     "parallel": true,
     "smartContinue": true
-  }
+  },
+  "sessions": { "journal": true, "questionBox": true, "keepGoing": true, "uncommitted": true }
 }
 ```
 
@@ -567,8 +623,9 @@ refresh of the block alone leaves no backup.
 | `AGENTS.override.md` | Your project overrides (survive updates), below rulebook's small Codex block |
 | `CLAUDE.md` | Claude Code entry point with `@imports` |
 | `.claude/rules/` | Path-scoped rules (language-specific + always-on) |
-| `.claude/settings.json` | The quality-enforcement hook + permissions for Claude Code |
+| `.claude/settings.json` | Hooks and permissions for Claude Code |
 | `.rulebook/tasks/` | Active task directories |
+| `.rulebook/sessions/` | Session journal (local, git-ignored) |
 | `.rulebook/changes/` | Changelog fragments, collected by `rulebook changelog release` |
 | `.rulebook/STATE.md` | Machine-written live status |
 
@@ -585,6 +642,7 @@ Full documentation in [`/docs`](docs/):
 - [Changelog Fragments](docs/guides/changelog-fragments.md) — one file per change instead of shared CHANGELOG.md edits (7.7+)
 - [Session Journal](docs/guides/session-journal.md) — nothing asked is lost across sessions, windows or a crash (8.0+)
 - [Side Panel](docs/guides/panel.md) — agents at work, what waits for you, what is to do and done: `/plugin install rulebook --marketplace hivellm/rulebook` (8.0+)
+- [How You Work](docs/guides/operator.md) — your own rules, in every project (8.0+)
 - [Techniques](docs/guides/techniques.md) — lessons that come back before the work and grow into skills (8.0+)
 
 See the full [CHANGELOG](CHANGELOG.md) for version history.

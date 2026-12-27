@@ -13,7 +13,7 @@ handoff file, no repeating the request.
 
 ## How it works
 
-`rulebook init` and `rulebook update` install one small hook on six Claude Code
+`rulebook init` and `rulebook update` install one small hook on seven Claude Code
 events. The hook writes to `.rulebook/sessions/<session-id>.jsonl`, one file per
 session, so parallel sessions never write the same file.
 
